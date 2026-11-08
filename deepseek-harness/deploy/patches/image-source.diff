@@ -64,28 +64,30 @@ index fe507d1..0000000
 -	}
 -}
 diff --git a/deepseek-harness/Dockerfile b/deepseek-harness/Dockerfile
-index 6683567..b58d096 100644
+index 4984e0a..6f7dc56 100644
 --- a/deepseek-harness/Dockerfile
 +++ b/deepseek-harness/Dockerfile
-@@ -1,8 +1,15 @@
+@@ -1,8 +1,17 @@
 -FROM caddy:2.11.4 AS caddy
 +# One default for the whole build: a per-stage default would let the stages
 +# drift apart (for example installing Browser Use for an older DSH than the
 +# image actually runs). Each stage re-declares the ARG without a value and
 +# inherits this one; `--build-arg DSH_VERSION=...` still overrides all of them.
-+ARG DSH_VERSION=0.2.1-rc.5
++ARG DSH_VERSION=0.2.2-rc.1
 +# The community plugin market is not a DSH dependency and its peer range tracks
 +# the DSH minor line; bump it together with DSH_VERSION (see SYNC-UPSTREAM.md §5).
 +ARG DSH_MARKET_VERSION=1.73.9
  
  FROM node:24-bookworm-slim AS dsh-builder
  
--ARG DSH_VERSION=0.2.1-rc.2
+-ARG DSH_VERSION=0.2.2-rc.1
++# Stages re-declare the ARG without a value so they inherit the global default
++# above; only the first `ARG DSH_VERSION=` in this file carries a value.
 +ARG DSH_VERSION
  
  RUN apt-get update && \
      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-@@ -12,70 +19,242 @@ RUN apt-get update && \
+@@ -12,70 +21,242 @@ RUN apt-get update && \
      npm install --global "@deepseek-ai/dsh@${DSH_VERSION}"
  
  COPY deepseek-harness/patch-dsh-authenticated-settings.mjs /tmp/patch-dsh-authenticated-settings.mjs
