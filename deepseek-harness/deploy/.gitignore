@@ -22,3 +22,7 @@ workspace/
 
 # 模板必须入库
 !.env.example
+
+# 还原清单的密钥副本（含明文 key，绝不提交）
+RESTORE.local.md
+*.restore.local.md
