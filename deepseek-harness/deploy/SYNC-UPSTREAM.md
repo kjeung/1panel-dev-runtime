@@ -74,8 +74,9 @@ deepseek-harness/deploy/scripts/sync-upstream.sh --skip-tests
 
 | 文件 | 冲突原因 | 处理原则 |
 |---|---|---|
-| `deepseek-harness/Dockerfile` | 上游改 Caddy 阶段/版本、包列表 | **删除**上游新增的 Caddy 相关行；保留本分支的 node-proxy COPY、8080、`/healthz`，以及 `dsh-market` 阶段与 COPY |
-| `deepseek-harness/docker-entrypoint.sh` | 上游改认证/证书逻辑 | 保留本分支：无用户名密码、无 CA、启动 node-proxy；保留 uid/gid、就绪等待、`--trusted-host`、`ONEPANEL_DSH_AUTH_PROXY`，以及数据卷属主修复与 dshmarket 链接 |
+| `deepseek-harness/Dockerfile` | 上游改 Caddy 阶段/版本、包列表；**上游的 `ENV DSH_HOME=/data/dsh`** | **删除**上游新增的 Caddy 相关行；保留本分支的 node-proxy COPY、8080、`/healthz`，以及 `dsh-market` 阶段与 COPY。**删除上游的 `DSH_HOME`/`XDG_*`/`npm_config_store_dir` ENV 行，并保留 `ENV HOME` 之外的现状（ADR 0003）** |
+| `deepseek-harness/docker-entrypoint.sh` | 上游改认证/证书逻辑；上游在 `gosu node env` 里注入 `DSH_HOME=/data/dsh` | 保留本分支：无用户名密码、无 CA、启动 node-proxy；保留 uid/gid、就绪等待、`--trusted-host`、`ONEPANEL_DSH_AUTH_PROXY`，以及数据卷属主修复与 dshmarket 链接。**删掉上游注入的 `DSH_HOME=`，只留 `HOME=`（ADR 0003）** |
+| `deepseek-harness/dsh` | 上游包装脚本写死 `HOME=/data/dsh/home DSH_HOME=/data/dsh` | 保留 `HOME` 注入，**删掉 `DSH_HOME`**（ADR 0003）；上游若重构该脚本，按同一原则改 |
 | `deepseek-harness/test-runtime.mjs` | 上游改 Caddy 测试 | 保留 PDF 用例 + 本分支代理用例 |
 | `deepseek-harness/web-market.cordis.patch.yml` | 上游没有这个文件 | fork 新增；保留 overlay 的 `dsh-market` 行与 `allowRestart: false` |
 | `deepseek-harness/test-market.mjs` | 上游没有这个文件 | fork 新增；构建期由 Dockerfile 调用 |
@@ -101,8 +102,8 @@ deepseek-harness/deploy/scripts/sync-upstream.sh --skip-tests
 3.5 **桌面集成也要复核**（与 dsh 版本绑定）：
    - `deepseek-harness/plugins/dsh-browser-desktop/index.js` 依赖 `ctx.webServer.register({kind:'prefix'})` 与
      `ctx.webServer.registerUpgrade({path})`（`@deepseek-ai/dsh-host-webserver`）。构建期会 import 真实的
-     `@deepseek-ai/dsh-host-webserver` 并断言这两个方法存在（不是 mock），同时用临时 `DSH_HOME` 跑一次
-     `dsh web --patch … --dump-config` 验证 overlay 仍能合成；API 或 patch 语义变化会在构建期失败，
+     `@deepseek-ai/dsh-host-webserver` 并断言这两个方法存在（不是 mock），同时用临时 `HOME`（**不设 `DSH_HOME`**，ADR 0003）跑一次
+     `dsh web --patch … --dump-config` 验证 overlay 仍能合成，并断言 `$HOME/.dsh/profiles` 出现；API 或 patch 语义变化会在构建期失败，
      这时按新 API 改写静态路由与 RFB 桥接的挂载方式。
    - `deepseek-harness/web-desktop.cordis.patch.yml` 依赖 `insert` + `disabled: !!js …` 的 patch 语义，
      且行名是**镜像内绝对路径**（`/opt/…/index.js`、`…/dsh-browser-use/lib/index.js`）：Cordis loader

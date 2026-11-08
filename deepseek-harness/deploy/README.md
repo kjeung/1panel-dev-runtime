@@ -262,11 +262,15 @@ Traefik 排障要点：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `DSH_HOME` | `/data/dsh` | DSH 数据根（profiles、settings、凭据、会话、日志）。必须持久化。 |
+| `DSH_HOME` | **不设置** | 镜像刻意不设：DSH 因此按官方默认派生 `$HOME/.dsh`，即 `/data/dsh/home/.dsh`（profiles、settings、凭据、会话、日志）。**不要**在 compose/`.env` 里覆盖它——一旦它的值不等于 `$HOME/.dsh`，按默认布局硬编码 `~/.dsh` 的插件就会找不到自己的 profile 与随包技能（ADR 0003）。 |
 | `DSH_TELEMETRY_DISABLED` | `1` | 任意非空值都表示关闭遥测；写 `0` 也关闭。 |
-| `HOME` | `/data/dsh/home` | 入口脚本设置，落在 `/data/dsh` 卷内。 |
+| `HOME` | `/data/dsh/home` | 入口脚本与 `dsh` 包装脚本设置，落在 `/data/dsh` 卷内；数据根由它派生。 |
 | `ONEPANEL_DSH_AUTH_PROXY` | `1` | 入口脚本写死。它配合镜像补丁让 DSH 跳过自身浏览器认证。**删掉它 → `GET /` 401，容器起不来。** |
 | `PROXY_LISTEN_HOST` / `PROXY_LISTEN_PORT` / `PROXY_ALLOWED_HOSTS` | `0.0.0.0` / `8080` / 由 `DSH_ACCESS_HOST` 派生 | 入口脚本传给转发进程，一般不用管。 |
+
+> 缓存类路径（`XDG_CACHE_HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`）与 pnpm store 都**不再显式设置**，
+> 一律走官方默认：`HOME=/data/dsh/home` 已让它们落在 `~/.cache`、`~/.config`、`~/.local/share/pnpm`
+> 之内，也就是持久卷里。只有 `XDG_RUNTIME_DIR` 保持显式（`/tmp/runtime-node`，它必须**不**在卷上）。
 
 ### 3.3 可选：转发进程
 
@@ -281,11 +285,11 @@ Traefik 排障要点：
 |---|---|---|---|
 | `DSH_PERMISSION_MODE` | `workspace-write` | `workspace-write` | `read-only` / `workspace-write` / `danger-full-access`；只有 danger 时审批为 `never`。 |
 | `DSH_TOOLS_MODE` | `native` | `native` | 或 `ptc`。 |
-| `DEEPSEEK_API_KEY` | `sk-…` | 空 | 不想进 UI 填 Key 时用；**UI 保存的优先级更高**（写入 `/data/dsh/.credentials.yaml`）。 |
+| `DEEPSEEK_API_KEY` | `sk-…` | 空 | 不想进 UI 填 Key 时用；**UI 保存的优先级更高**（写入 `/data/dsh/home/.dsh/.credentials.yaml`）。 |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com/anthropic` | 同左 | 接私有网关时改。 |
 | `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` | `http://10.0.0.2:3128` | 空=直连 | 容器出网需代理时；不支持 SOCKS。 |
 
-> `DSH_*` 属于 bootstrap 变量，只能来自容器进程环境，写进 `$DSH_HOME/.env` 无效。
+> `DSH_*` 属于 bootstrap 变量，只能来自容器进程环境，写进 `$DSH_HOME/.env` 无效。本镜像的 `$DSH_HOME` 就是 `/data/dsh/home/.dsh`。
 > 注意：compose 只转发 `environment:` 里显式列出的变量。`PROXY_SHARED_SECRET`、`PROXY_ACCESS_LOG`
 > 已默认转发；上表里的 `DSH_PERMISSION_MODE`、`DEEPSEEK_API_KEY` 等在 compose 中是注释行，
 > 在 `.env` 里设置后还需取消 compose 中对应注释，否则不会进入容器。
@@ -379,7 +383,7 @@ known limitation：非 loopback 的反向代理不受支持，只有带显式端
 - **批准后跳到 `http://localhost:...` 报错**：回调落到了客户端本机，不是容器；属于同一条 loopback 限制。
 
 **推荐做法：改用 API Key。** 首次引导页选“添加 API Key”，或进 Settings → Models 填 DeepSeek API Key；
-它写入 `/data/dsh/.credentials.yaml`（`0600`），随 `/data/dsh` 持久化，且优先于环境变量。
+它写入 `/data/dsh/home/.dsh/.credentials.yaml`（`0600`），随 `/data/dsh` 持久化，且优先于环境变量。
 纯自动化部署可用 compose 的 `DEEPSEEK_API_KEY`（见 3.4）。官方账号登录换来的也是平台 API Key/额度，
 API Key 是这条链路上受支持的等价入口。
 
@@ -445,7 +449,7 @@ API Key 是这条链路上受支持的等价入口。
    ```
 
 4. 看到 `302` 且 `location` 指向 `platform.deepseek.com/dsh/authorized` 即成功；回到 DSH 页面，
-   登录对话框应关闭，不关就刷新。凭据已写入 `/data/dsh/.credentials.yaml`。
+   登录对话框应关闭，不关就刷新。凭据已写入 `/data/dsh/home/.dsh/.credentials.yaml`。
 
 注意：callback URL 含一次性 `code`/`state`，不要在日志或聊天里传播；默认 10 分钟内完成；
 脚本会先取消旧的登录 attempt，但不要在点击“登录”产生失败 attempt 后直接执行。
@@ -454,7 +458,8 @@ API Key 是这条链路上受支持的等价入口。
 
 | 容器路径 | 内容 | 必须持久化 |
 |---|---|---|
-| `/data/dsh` | `profiles/`、`settings.yaml`、`.credentials.yaml`（API Key）、会话记录、`logs/`、`attachments/`、`HOME` | ✅ |
+| `/data/dsh` | 持久卷根：`home/`（`HOME`）与 `chrome-profile/` | ✅ |
+| `/data/dsh/home/.dsh` | DSH 数据根（`$HOME/.dsh`，未覆盖 `DSH_HOME`）：`profiles/`、`settings.yaml`、`.credentials.yaml`（API Key）、会话记录、`logs/`、`attachments/` | ✅ |
 | `/workspace` | Agent 工作区（`workspaceRoot`），项目代码 | ✅（业务数据） |
 
 备份：
@@ -473,10 +478,14 @@ docker compose up -d
 ```
 
 入口脚本每次启动会以 root 把这两个挂载点的**顶层**目录 chown 成 1000:1000 并设 0700/0750；
-此外会把 DSH 以 node 身份写入的目录（`/data/dsh/profiles`、`/data/dsh/chrome-profile`、
+此外会把 DSH 以 node 身份写入的目录（`/data/dsh/home/.dsh/profiles`、`/data/dsh/chrome-profile`、
 `/data/dsh/home/.npm`、`/data/dsh/home/.local/share/pnpm`）在发现非 `node` 文件时递归 chown
 （`-h` 不改镜像内容），保证 `dsh plugin`、插件市场安装与桌面能正常工作。NFS/SMB/只读卷无法
 chown，会启动失败。
+
+> **备份粒度**：`data/` 是整个 `/data/dsh` 卷，一次打包即覆盖全部用户态。但"重置 DSH 状态"
+> 与"重置整卷"是两件事——只想重装 DSH 时删 `data/dsh/home/.dsh/` 即可，`chrome-profile/`
+> （浏览器登录态）与 `home/` 下的其它缓存会留下。反之删整卷会连这两样一起丢。
 
 ## 5. 运维
 
@@ -538,7 +547,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' \
 | 数据目录在 NFS/SMB 上启动失败 | 入口脚本要 chown/改权限，此类文件系统不支持；改用本地盘或 named volume。 |
 | 插件页没有「插件市场」入口 | `DSH_MARKET_ENABLED=0`，或运行的是不含 dshmarket 的旧镜像；确认 `docker compose exec -T deepseek-harness curl -fsS http://127.0.0.1:3080/dsh-market/status` 有 JSON（`"restart":false`）。 |
 | `/dsh-market/status` 404 | 市场行没挂载（同上）；或该请求打到了外部反代的其它站点。 |
-| 市场里装社区插件报 `EACCES` / `permission denied` | 数据卷里残留 root 属主的 profile 文件（旧镜像或 root 身份跑过 `npm/pnpm`）。重建到含属主修复的镜像后重启即可；临时处理：`docker compose exec -u root deepseek-harness chown -R -h node:node /data/dsh/profiles`。 |
+| 市场里装社区插件报 `EACCES` / `permission denied` | 数据卷里残留 root 属主的 profile 文件（旧镜像或 root 身份跑过 `npm/pnpm`）。重建到含属主修复的镜像后重启即可；临时处理：`docker compose exec -u root deepseek-harness chown -R -h node:node /data/dsh/home/.dsh/profiles`。 |
 | Agent 报沙箱不可用 | 容器内 bwrap 需要非特权 user namespace；DSH 会回退 landlock，两者都不可用时受限命令失败。仅在自建环境考虑 `seccomp=unconfined`，需自行验证。 |
 
 ## 7. 安全建议（重要）
@@ -596,7 +605,7 @@ TLS 与认证被删除，统一交给外部反向代理；端口从 8443 变为 
 - **插件市场会安装任意社区插件**：dshmarket 在宿主进程内加载第三方 bundle，能执行与 DSH 同等权限的代码；
   安装前请确认来源，并保持 `/data/dsh` 按 root 级敏感数据保护（见 §10.7）。
 - **内置市场版本随镜像**：市场自身的升级要重建镜像（改 `DSH_MARKET_VERSION`）；社区插件与市场收藏等状态
-  由市场写入 profile（`/data/dsh` 卷），跨容器重建保留。
+  由市场写入 profile（`/data/dsh/home/.dsh`，在 `/data/dsh` 卷内），跨容器重建保留。
 - **市场里的安装/更新需要出网**：社区插件目录与 tarball 走外部网络；纯离线环境只能使用已内置的插件。
 
 
@@ -697,6 +706,7 @@ curl -i -N -H 'Host: dsh.example.com' -H 'Origin: https://dsh.example.com' \
 | 面板 URL | 改端口（`desktopPort`） | 同源路径，无端口概念 |
 | 认证 | DSH 自身 token/cookie 或 Caddy LAN 网关 | 外部反代（与本镜像既有模型一致） |
 | 插件市场 | 独立的 `Dockerfile.market` 变体（构建期装 dshmarket，约定为 profile 层，`allowRestart:false`） | 默认内置，overlay 以绝对路径挂载，`DSH_MARKET_ENABLED=0` 可关闭 |
+| DSH 数据根 | 覆盖 `DSH_HOME` | **不覆盖**，走官方默认 `$HOME/.dsh` = `/data/dsh/home/.dsh`（ADR 0003） |
 
 ### 10.6 Browser Use 的两个限制
 
@@ -726,11 +736,17 @@ Cordis loader 接受路径行，客户端 roster 从该文件最近的 `package.
 | 内容 | 位置 | 容器重建后 |
 |---|---|---|
 | 市场本体 | 镜像层 | 随镜像（升级市场 = 重建镜像） |
-| 社区插件、收藏/分组/备注（`state.json`） | `/data/dsh/profiles/web/…` | 保留 |
-| pnpm store（市场与 `dsh plugin` 共用） | `/data/dsh/pnpm-store`（node 属主） | 保留 |
+| 社区插件、收藏/分组/备注（`state.json`） | `/data/dsh/home/.dsh/profiles/web/…` | 保留 |
+| pnpm store（市场与 `dsh plugin` 共用） | `/data/dsh/home/.local/share/pnpm/store`（node 属主，官方默认位置） | 保留 |
 
 > 镜像插件不再依赖 profile 可写；profile 的 node 属主只在 `dsh plugin` / 市场安装社区插件时需要。
 > 入口脚本仍会修复旧卷里被 root 写脏的 profile、chrome-profile 与 npm/pnpm 缓存。
+>
+> pnpm 的 store 位置由 pnpm 自己决定（`$XDG_DATA_HOME/pnpm/store`，默认即
+> `~/.local/share/pnpm/store`）。镜像曾经用 `npm_config_store_dir=/data/dsh/pnpm-store` 想把它
+> 钉在卷根，但 pnpm 11 并不读这个变量（实测三组对照下 store 仍落在 `$XDG_DATA_HOME` 下），
+> 卷根那个空目录是死配置的遗迹。现已删除该变量，store 跟随官方默认落在 `HOME` 内，
+> 同样在持久卷上。
 
 **与 profile 安装的关系。** 如果卷里曾执行过 `dsh plugin --profile web add dshmarket`，profile 副本
 优先：entrypoint 检测到 `package.json.dependencies.dshmarket` 后不再追加镜像的 `dsh-market` 行
@@ -754,7 +770,7 @@ docker compose exec -T deepseek-harness \
 docker compose exec -T deepseek-harness \
   sed -n '/id: dsh-market/,/allowRestart/p' /opt/deepseek-harness/web-market.cordis.patch.yml
 docker compose exec -T deepseek-harness sh -c \
-  'stat -c "%U:%G %n" /data/dsh/profiles /data/dsh/chrome-profile 2>/dev/null || true'
+  'stat -c "%U:%G %n" /data/dsh/home/.dsh/profiles /data/dsh/chrome-profile 2>/dev/null || true'
 ```
 
 **安全**：社区插件在 DSH 宿主进程内执行，权限与 owner 相同（可读 `/data/dsh` 凭据、写 `/workspace`）。

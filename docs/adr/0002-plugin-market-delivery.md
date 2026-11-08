@@ -79,12 +79,15 @@
    **绝对路径**；`DSH_DESKTOP_ENABLED=0` / `DSH_MARKET_ENABLED=0` 时 `disabled`；市场的
    `config.allowRestart: false`（容器生命周期由 entrypoint 管）。
 3. **entrypoint**：不再创建/软链 profile 内的镜像内容；只
-   - `prepare_dsh_volume` 以 node 属主建 `/data/dsh`、`home`、`pnpm-store`；
-   - 启动时修复旧卷里 root 写脏的 `/data/dsh/profiles`、`chrome-profile`、
+   - `prepare_dsh_volume` 以 node 属主建 `/data/dsh`、`home`、`home/.dsh`；
+   - 启动时修复旧卷里 root 写脏的 `$HOME/.dsh/profiles`、`chrome-profile`、
      `home/.npm`、`home/.local/share/pnpm`（发现非 node 文件才 `chown -R -h`，`-h` 不碰镜像内容）；
    - 检测 profile 是否声明 `dshmarket`：声明了就不再追加镜像 overlay（避免 `dsh-market` 行重复）。
-4. **共享 pnpm store**：镜像 `ENV npm_config_store_dir=/data/dsh/pnpm-store`，entrypoint 以 node
-   属主创建；市场装社区插件与 `dsh plugin` 使用同一个持久、可写的 store。
+4. **共享 pnpm store**：不显式设置 store 目录，跟随 pnpm 官方默认
+   （`$XDG_DATA_HOME/pnpm/store` → `$HOME/.local/share/pnpm/store`，在持久卷内）。
+   *修订（ADR 0003）：原实现设了 `ENV npm_config_store_dir=/data/dsh/pnpm-store`，但 pnpm 11
+   并不读该变量（实测三组对照下 store 仍落在 `$XDG_DATA_HOME` 下），卷根那个空目录从未被使用；
+   该变量已随 ADR 0003 一并删除。*
 5. **测试**：`test-market.mjs` 断言包身份/bundle 声明/Web 客户端/overlay 绝对路径与镜像文件存在性；
    `--dump-config` 组合两个 overlay；构建期用 DSH 的 `evaluatePluginCompatibility` 校验
    dshmarket 与当前 DSH 的 peer/engines 兼容性；entrypoint `--self-test` 验证"新卷 + root 属主旧卷"

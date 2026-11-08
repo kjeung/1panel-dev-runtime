@@ -74,6 +74,12 @@
 
 ## 4. 运行目录、持久化与 uid/gid 后果
 
+> **注意（ADR 0003 之后）**：以下是对 `1panel/deepseek-harness:0.2.1-rc.5`（Caddy 变体、8443）
+> **当时**的实测记录，其中 `DSH_HOME=/data/dsh` 是那一版镜像的行为，保留作历史证据。
+> 本仓库 plain-http 镜像现已**不再覆盖 `DSH_HOME`**：数据根改为 `$HOME/.dsh`，即
+> `/data/dsh/home/.dsh`（仍在该卷内）。持久化结论不变——`/data/dsh` 仍然是必须挂载的那个卷，
+> 只是 DSH 数据从"卷根下的 `profiles/`"下移一层。
+
 | 路径 | 镜像内属性 | 用途 | 是否必须持久化 |
 |---|---|---|---|
 | `/data/dsh`（`DSH_HOME`） | 0700 node(1000) | DSH 运行时数据：`profiles/`、`logs/` 等（`$DSH_HOME/profiles/web/cordis.yml` 等，本地以 rc.5 实测生成） | **必须** |

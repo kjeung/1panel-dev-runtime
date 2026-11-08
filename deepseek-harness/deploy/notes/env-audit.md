@@ -5,7 +5,7 @@
 
 ## 结论（先看这 5 条）
 
-1. `dsh web` 真正会读取并产生效果的 `DSH_*` 只有 7 个：`DSH_HOME`、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED`、`DSH_TELEMETRY_MODE`、`DSH_TELEMETRY_OTLP_URL`、`DSH_PERMISSION_MODE`、`DSH_TOOLS_MODE`。其中镜像默认已覆盖 `DSH_HOME=/data/dsh`、`DSH_TELEMETRY_DISABLED=1`。
+1. `dsh web` 真正会读取并产生效果的 `DSH_*` 只有 7 个：`DSH_HOME`、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED`、`DSH_TELEMETRY_MODE`、`DSH_TELEMETRY_OTLP_URL`、`DSH_PERMISSION_MODE`、`DSH_TOOLS_MODE`。其中镜像**只**默认覆盖 `DSH_TELEMETRY_DISABLED=1`；`DSH_HOME` 刻意不设，交给 DSH 按 `$HOME/.dsh` 派生（ADR 0003）。
 2. `DSH_WEB_SEARCH_PROVIDER` / `DSH_WEB_FETCH_PROVIDER` 名义上是运维覆盖，但**默认 web profile 里被 bundle 配置写死，compose 里设置无效**；`DSH_WEB_URL` 是 DSH **输出**给模型 shell 的变量，不是输入，设置无效；`DSH_GITHUB_TOKEN` 只被第三方插件 `dshmarket` 使用（随包默认 web profile 未挂载它；镜像是否预置了自定义 profile 未验证），**不能**让 Agent 访问私有仓库。
 3. 名字带 `__` 的 `DSH_BOOT__` / `DSH_TRANSPORT__` / `DSH_REMOTE_ACCESS__` / `DSH_CONNECTION_RECOVERY__` / `DSH_CODE_ICON_INSTANCE__` **根本不是环境变量**：前四个是浏览器端 `globalThis`/`window` 注入键（实际拼写带前导双下划线，如 `__DSH_BOOT__`），最后一个是前端打包产物里的 SVG id 前缀常量。设置成 env 无任何效果。
 4. **Provider API Key 由 DSH 自己读取，不只是 vendored SDK**：请求路径经 `ctx.credentials` 解析 provider 路由的 `apiKeyEnv` 引用，回退层是“启动环境 → `$cwd/.env` → `$DSH_HOME/.env`”。但 `$DSH_HOME/.credentials.yaml`（Web UI Models 页写入）优先级最高，**UI 保存过就覆盖环境变量**。因此 compose 里设 `DEEPSEEK_API_KEY` 等是有效但非首选的做法。
@@ -15,7 +15,7 @@
 
 | 变量名 | 作用 | 默认值（代码实际计算） | 示例值 | 是否建议在 compose 中设置 |
 |---|---|---|---|---|
-| `DSH_HOME` | Harness 用户数据根：`profiles/`、`.credentials.yaml`、sessions、`logs/`、`attachments/`、`cordis.patch.yml`、`.env`、匿名用户 id 全在此。派生显示为 `$DSH_HOME`。 | 未设置时 `join(homedir(), ".dsh")`，即 `$HOME/.dsh`；本镜像 `HOME=/data/dsh/home` 时为 `/data/dsh/home/.dsh`。空白/纯空白视为未设置。镜像已显式设 `/data/dsh`。 | `/data/dsh` | **保持镜像值**（不要覆盖）。若必须改，必须把新路径挂成持久卷，否则会话/凭据/配置全丢。 |
+| `DSH_HOME` | Harness 用户数据根：`profiles/`、`.credentials.yaml`、sessions、`logs/`、`attachments/`、`cordis.patch.yml`、`.env`、匿名用户 id 全在此。派生显示为 `$DSH_HOME`。 | 未设置时 `join(homedir(), ".dsh")`，即 `$HOME/.dsh`；本镜像 `HOME=/data/dsh/home`，因此实际为 `/data/dsh/home/.dsh`。空白/纯空白视为未设置。**镜像刻意不设**。 | `/data/dsh/home/.dsh`（派生值） | **不要覆盖**。设成不等于 `$HOME/.dsh` 的值会让硬编码 `~/.dsh` 的插件找不到 profile 与随包技能（ADR 0003）；若必须改，新路径必须挂在持久卷上。 |
 | `DSH_AGENTS_HOME` | 跨 Agent 工具的共享配置根：`$DSH_AGENTS_HOME/AGENTS.md` 指令与 `<agentsHome>/skills` 技能目录。 | 未设置时 `join(homedir(), ".agents")` → 本镜像 `/data/dsh/home/.agents`（在 `/data/dsh` 卷内）。空白视为未设置。 | `/data/dsh/home/.agents` | 可选。默认值已随 `/data/dsh` 持久化，一般不用设。 |
 | `DSH_PERMISSION_MODE` | 部署级文件沙箱模式，作为新会话默认（会话内可再覆盖）；同时决定审批策略：仅 `danger-full-access` 时审批为 `never`，其余为 `ask`。 | 随包 YAML 显式写 `workspace-write`（`dsh-base/cordis.patch.yml:246`）。注意插件 schema 自身默认是 `read-only`，但 web profile 被补丁成 `workspace-write`。 | `workspace-write` / `read-only` / `danger-full-access` | 可选，默认 `workspace-write` 适合 compose；`danger-full-access` 等于容器内不再限制，勿用。非法值会在启动时被 schema union 拒绝。 |
 | `DSH_TOOLS_MODE` | 整个进程的工具协议：`native` 原生工具 schema，`ptc` 走 PTC 模式。 | YAML 表达式为 `process.env.DSH_TOOLS_MODE`；未设时 `undefined`，插件 schema 默认 `native`。 | `native` | 不建议设置（保持 native）。 |
@@ -74,7 +74,7 @@
 4. **vendored SDK 的 ambient discovery 是另一条路径，不是主线**：对未指定 `apiKeyEnv` 的 pi-ai 目录路由，适配器保留 provider 自带的 auth（`dsh-llm-pi-ai/lib/index.js:881-899` 的注释说明“provider-native ambient discovery”），此时由 `@earendil-works/pi-ai` 自己读 `AWS_PROFILE`/`GOOGLE_APPLICATION_CREDENTIALS` 等。对 DSH 核心 DeepSeek 路由不适用。
 5. **安全边界**：provider key 只被 DSH 服务器进程使用；`scrubbedParentEnv()` 不把 key 形态变量转发给模型 shell 子进程（`dsh-subprocess/lib/index.js:35-56`）。所以在 compose 里给 key 不会泄漏给 Agent 执行的命令，但也意味着不能用这种方式给 git 提供凭据。
 6. **部署建议（二选一，不要双写）**：
-   - 首选：首次登录后在 **Settings → Models** 填 key（写入 `/data/dsh/.credentials.yaml`，文件权限必须 `0600`；权限过宽会被拒绝启动，`dsh-credentials-local/lib/index.js:92-105`）。
+   - 首选：首次登录后在 **Settings → Models** 填 key（写入 `/data/dsh/home/.dsh/.credentials.yaml`，文件权限必须 `0600`；权限过宽会被拒绝启动，`dsh-credentials-local/lib/index.js:92-105`）。
    - 或者：在 compose 的 `environment:` 里写 `DEEPSEEK_API_KEY`（以及你实际使用 provider 对应的名字，如 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`）。注意它低于 UI 保存值；且 `.env` 文件不能放 `DSH_*`，但可以放 provider key（会进 `<cwd>/.env` 或 `$DSH_HOME/.env` 回退层）。
    - 不建议把长期 key 写进 compose 文件/`.env.example`：容器环境变量对同主机 root 可见，rotate 也麻烦。
 
@@ -82,7 +82,7 @@
 
 | 变量名 | 作用 | 默认值 | 是否建议设置 |
 |---|---|---|---|
-| `HOME` | 决定 `DSH_HOME`/`DSH_AGENTS_HOME` 的默认 `homedir()`。 | 镜像 `HOME=/data/dsh/home`。 | 保持镜像值。改了它但没设 `DSH_HOME`，数据目录会跟着变。 |
+| `HOME` | 决定 `DSH_HOME`/`DSH_AGENTS_HOME` 的默认 `homedir()`。 | 镜像 ENV 不含 `HOME`；entrypoint 与 `dsh` 包装脚本注入 `HOME=/data/dsh/home`。 | 保持镜像值。数据根 `$HOME/.dsh` 由它派生，改它等于整体搬家。 |
 | `DEEPSEEK_BASE_URL` | DeepSeek 官方对话 Messages 端点根（`dsh-llm-deepseek/lib/index.js:349,441`）。 | `https://api.deepseek.com/anthropic`。 | 可选。接私有网关时设置；bootstrap-only，**不能**写 `.env`。 |
 | `DEEPSEEK_SEARCH_BASE_URL` | DeepSeek 搜索的 Messages 端点（与对话端点独立，`dsh-web-search-deepseek/lib/index.js:290,319`）。 | `https://api.deepseek.com/anthropic/v1`。 | 可选；同 bootstrap-only。 |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`（小写同名也识别） | 出站代理；profile 启动时 `installProxyFromEnvironment(options.environment, …)` 统一安装，供模型 API、web fetch、子进程复用；loopback 自动绕过。 | 未设置=直连。 | 可选；容器出网需代理时设置。这些属 bootstrap-only，但 `$DSH_HOME/.env` 对代理四件套有例外（`dsh-app-boot/lib/index.js:3675-3684`），可写在 home `.env`；其余 bootstrap 变量不行。SOCKS 代理不支持。 |
@@ -101,7 +101,7 @@
 - 内部标记：`dsh-shell-env/lib/index.js:19-37,86-95`（ambient `DSH_*` 被丢弃、重新注入）；`dsh-terminal-bash/lib/index.js:942-944`；`dsh-subprocess/lib/index.js:13`；`dsh-subprocess-local/lib/runner-launch-B2zsQ1Dz.js:1301`；`dsh-ptc-runtime-node/lib/index.js:1618`；`dsh-host-directory-picker-native/lib/index.js:74-78`。
 - 全局键（非 env）：`dsh-client-modules/lib/index.js:499-503`；`dsh-host-webserver/lib/index.js:70`；`dsh-client-connection/lib/index.js:1040`；`dsh-api-remote-access/lib/index.js:9`；`dsh-api-gateway/lib/client.browser.js:761`；`dsh-web-frontend/dist/assets/index-BXV-oxvX.js`（仅此处出现 `__DSH_CODE_ICON_INSTANCE__`）。
 - 语音 token：`dsh-experimental-speech-to-text-sensevoice/lib/index.js:778,782-786`（生成并传 env）；`worker.js:225-239`（读取后删除）；实验 bundle 不在默认 web profile（`dsh-app-boot/lib/index.js:551-557` 的 `PROFILE_TEMPLATES.web` 仅 `dsh-base` + `dsh-web-app`，`:583+` 的 `OPTIONAL_BUNDLES` 才含 voice-input）。
-- Gist token：`dshmarket/lib/gist.js:33,86-104`；`dshmarket/package.json`（第三方包，`name: "dshmarket"`，version 1.66.9）；它只由自身的 `dshmarket/cordis.patch.yml:1-4` 声明挂载，`@deepseek-ai/dsh` 的 `package.json` 依赖中**没有** dshmarket；随包默认 web profile 模板只有 `dsh-base` + `dsh-web-app`（`dsh-app-boot/lib/index.js:551-557`），不含它。**未验证**：镜像若在 `/data/dsh` 预置了自定义 profile，则实际挂载列表可能不同（属 image-verify 范围）。
+- Gist token：`dshmarket/lib/gist.js:33,86-104`；`dshmarket/package.json`（第三方包，`name: "dshmarket"`，version 1.66.9）；它只由自身的 `dshmarket/cordis.patch.yml:1-4` 声明挂载，`@deepseek-ai/dsh` 的 `package.json` 依赖中**没有** dshmarket；随包默认 web profile 模板只有 `dsh-base` + `dsh-web-app`（`dsh-app-boot/lib/index.js:551-557`），不含它。**未验证**：镜像若在 `$DSH_HOME` 预置了自定义 profile，则实际挂载列表可能不同（属 image-verify 范围）。
 - 凭据：`dsh-base/cordis.patch.yml:112-126`（credential 说明 + `credentials` 行 `@deepseek-ai/dsh-credentials-local`）、`:522-529`（`llm-deepseek`/`llm-deepseek-account`）；`dsh-llm-deepseek-api-key/lib/index.js:12,56-67`；`dsh-llm-pi-ai/lib/index.js:2599-2601,2890-2899`；`dsh-web-deepseek-api/lib/index.js:15-30,159,354`；`dsh-web-search-deepseek/lib/index.js:279,319`；`dsh-credentials-local/lib/index.js:13-27,92-105,431-446,480-496`；`dsh-launch-environment/lib/index.js:30-54,63-68`；`dsh-client-ui-settings-models/lib/client.js:3268-3273`（UI 环境回退文案）。
 - 非 DSH 应用变量：`DSH_AUTH_USERNAME`/`DSH_AUTH_PASSWORD`/`HTTPS_ACCESS_HOST` 在 DSH 包源码中**无任何引用**（应用层不读取；由镜像 entrypoint/Caddy 使用，见 `notes/image-verify.md`）。
 
@@ -110,7 +110,7 @@
 ```yaml
 environment:
   # 保持镜像默认即可，以下仅作显式记录：
-  DSH_HOME: /data/dsh                 # 必须落在持久卷上
+  # DSH_HOME 刻意不设：由 HOME 派生 $HOME/.dsh = /data/dsh/home/.dsh（在持久卷上）
   DSH_TELEMETRY_DISABLED: "1"         # 任意非空值均关闭
   # 可选：
   # DSH_PERMISSION_MODE: workspace-write

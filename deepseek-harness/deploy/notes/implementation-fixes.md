@@ -2,6 +2,11 @@
 
 > 实施完成后由两名独立评审审计（`notes/implementation-review-build.md`、`notes/implementation-review-security.md`），
 > 本文件记录每条问题的处理结果与验证方式。评审基线的实现快照已被后续修复覆盖，以本文件为准。
+>
+> **历史记录（ADR 0003 之后）**：本文件里的 `/data/dsh/profiles`、`/data/dsh/pnpm-store`、
+> `ENV npm_config_store_dir` 等路径描述的是当时的实现。自 ADR 0003 起镜像不再覆盖 `DSH_HOME`，
+> 数据根改为 `/data/dsh/home/.dsh`，`npm_config_store_dir` 已删除。以
+> [`docs/adr/0003-default-dsh-home-layout.md`](../../../docs/adr/0003-default-dsh-home-layout.md) 为准。
 
 ## 1. 发布阻塞项（P0）
 
