@@ -1,11 +1,16 @@
 #!/bin/sh
+# Launcher used by `docker compose exec … dsh …`. The image ENV carries neither
+# HOME nor DSH_HOME, so pin HOME to the persistent volume here: without it a
+# non-root exec inherits the image's build-time HOME (/root or /home/node) and
+# writes profiles, caches and credentials into the container's writable layer.
+# DSH_HOME is deliberately left unset so DSH derives `$HOME/.dsh` itself — the
+# layout its own defaults and the plugin ecosystem assume.
 set -eu
 
 if [ "$(id -u)" -eq 0 ]; then
-  exec gosu node env HOME=/data/dsh/home DSH_HOME=/data/dsh \
+  exec gosu node env HOME=/data/dsh/home \
     node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"
 fi
 
 export HOME=/data/dsh/home
-export DSH_HOME=/data/dsh
 exec node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"

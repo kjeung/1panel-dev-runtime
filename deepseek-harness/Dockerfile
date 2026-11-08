@@ -217,23 +217,29 @@ RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh \
     node --test /tmp/test-dsh-market.mjs && \
     node -e "Promise.all([import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js'), import('node:fs')]).then(([{ evaluatePluginCompatibility, pluginCompatibilityWarning }, fs]) => { const manifest = JSON.parse(fs.readFileSync('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/dshmarket/package.json', 'utf8')); const issue = evaluatePluginCompatibility(manifest, {}); if (issue) { console.error(pluginCompatibilityWarning(issue)); process.exit(1) } })" && \
     node -e "import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js').then(({ WebServer }) => { const proto = WebServer?.prototype; if (typeof proto?.register !== 'function' || typeof proto?.registerUpgrade !== 'function') { console.error('dsh-host-webserver lost register/registerUpgrade: the desktop routes cannot mount'); process.exit(1) } })" && \
-    mkdir -p /tmp/dsh-config-check /tmp/dsh-config-check-home && \
-    DSH_HOME=/tmp/dsh-config-check HOME=/tmp/dsh-config-check-home \
+    mkdir -p /tmp/dsh-config-check-home && \
+    HOME=/tmp/dsh-config-check-home \
       node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
         web --patch /opt/deepseek-harness/web-desktop.cordis.patch.yml \
             --patch /opt/deepseek-harness/web-market.cordis.patch.yml --dump-config >/dev/null && \
-    rm -rf /tmp/dsh-config-check /tmp/dsh-config-check-home && \
+    test -d /tmp/dsh-config-check-home/.dsh/profiles && \
+    rm -rf /tmp/dsh-config-check-home && \
     rm /tmp/test-dsh-runtime.mjs /tmp/test-dsh-desktop.mjs /tmp/test-dsh-market.mjs
 
-ENV DSH_HOME=/data/dsh \
-    DSH_TELEMETRY_DISABLED=1 \
+# DSH_HOME is deliberately NOT set: DSH then derives `$HOME/.dsh`, which is the
+# layout its own defaults and the plugin ecosystem assume (see ADR 0003). The
+# entrypoint and the `dsh` wrapper pin HOME=/data/dsh/home instead, so the data
+# root lands on the persistent volume either way.
+#
+# The XDG_* cache/config/data paths are left at their defaults for the same
+# reason: with HOME=/data/dsh/home they already resolve inside the volume
+# (`~/.cache`, `~/.config`, `~/.local/share`), and spelling them out only adds
+# a second place to keep in sync. XDG_RUNTIME_DIR stays explicit because it must
+# NOT be on the volume.
+ENV DSH_TELEMETRY_DISABLED=1 \
     DSH_NOVNC_VERSION=${NOVNC_VERSION} \
-    npm_config_store_dir=/data/dsh/pnpm-store \
     DISPLAY=:99 \
     XDG_RUNTIME_DIR=/tmp/runtime-node \
-    XDG_CACHE_HOME=/data/dsh/home/.cache \
-    XDG_CONFIG_HOME=/data/dsh/home/.config \
-    XDG_DATA_HOME=/data/dsh/home/.local/share \
     CHROME_BIN=/usr/local/bin/chromium-docker \
     CHROME_PATH=/usr/local/bin/chromium-docker \
     BROWSER=/usr/local/bin/chromium-docker \

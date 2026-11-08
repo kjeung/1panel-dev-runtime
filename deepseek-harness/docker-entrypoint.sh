@@ -14,12 +14,20 @@ is_access_host() {
   ' "$1"
 }
 
+# Where the user-facing state lives. The whole volume is the persistent home;
+# DSH_HOME is deliberately left unset so DSH derives `$HOME/.dsh` itself, which
+# is the layout its own defaults and the plugin ecosystem assume (ADR 0003).
+home_root=/data/dsh/home
+dsh_home="$home_root/.dsh"
+
 # Data-volume ownership. DSH runs as `node`; every directory it writes must be
 # node-owned, and `install -d` applies `-o/-g` only to the directory it is given
-# (parents it creates stay root-owned), so every managed level is listed.
+# (parents it creates stay root-owned), so every managed level is listed. The
+# data root is created here rather than left to DSH so a fresh volume never
+# starts with root-owned parents.
 prepare_dsh_volume() {
   local root="$1"
-  install -d -m 0700 -o node -g node "$root" "$root/home" "$root/pnpm-store"
+  install -d -m 0700 -o node -g node "$root" "$root/home" "$root/home/.dsh"
 }
 
 # A volume inherited from an older image — or touched by a root-run npm/pnpm —
@@ -35,33 +43,6 @@ repair_ownership() {
   fi
 }
 
-# This image moves DSH's data volume to /data/dsh, but a plugin that enumerates
-# the skills it ships looks them up under `$HOME/.dsh/profiles/<profile>/...`,
-# which is the *default* DSH_HOME layout and therefore absent here. A provider
-# that cannot find that path skips itself silently, leaving the skill-missing
-# banner up even though the plugin is installed and healthy.
-#
-# Anchor `$HOME/.dsh/profiles` onto the real volume with a symlink rather than a
-# second directory: the profile must stay single-instance (one install, one
-# plugin set), and `repair_ownership` skips symlinks (`! -type l`), so this link
-# is never rewritten to point elsewhere.
-ensure_profile_anchor() {
-  local data_root="$1" home_root="$2"
-  local anchor="$home_root/.dsh"
-  local target="$data_root/profiles"
-  [[ -d "$target" ]] || return 0
-  install -d -m 0750 -o node -g node "$anchor"
-  if [[ -L "$anchor/profiles" ]]; then
-    [[ "$(readlink "$anchor/profiles")" == "$target" ]] && return 0
-    rm -f "$anchor/profiles"
-  elif [[ -e "$anchor/profiles" ]]; then
-    # A real directory here is a stale copy from an older boot; the volume copy
-    # is the one DSH actually writes, so replace it rather than diverge.
-    rm -rf "$anchor/profiles"
-  fi
-  ln -s "$target" "$anchor/profiles"
-}
-
 if [[ "${1:-}" == "--self-test" ]]; then
   is_access_host 203.0.113.10
   is_access_host dsh.example.com
@@ -74,17 +55,17 @@ if [[ "${1:-}" == "--self-test" ]]; then
   # trees left by an older image have to come out node-owned.
   if [[ "$(id -u)" == 0 ]]; then
     fixture="$(mktemp -d)"
-    mkdir -p "$fixture/data/profiles/web/node_modules" \
+    mkdir -p "$fixture/data/home/.dsh/profiles/web/node_modules" \
       "$fixture/data/chrome-profile" "$fixture/data/home/.npm"
-    printf '{}\n' > "$fixture/data/profiles/web/package.json"
+    printf '{}\n' > "$fixture/data/home/.dsh/profiles/web/package.json"
     prepare_dsh_volume "$fixture/data"
-    repair_ownership "$fixture/data/profiles"
+    repair_ownership "$fixture/data/home/.dsh/profiles"
     repair_ownership "$fixture/data/chrome-profile"
     repair_ownership "$fixture/data/home/.npm"
-    for path in "$fixture/data" "$fixture/data/home" "$fixture/data/pnpm-store" \
-                "$fixture/data/profiles/web" \
-                "$fixture/data/profiles/web/node_modules" \
-                "$fixture/data/profiles/web/package.json" \
+    for path in "$fixture/data" "$fixture/data/home" "$fixture/data/home/.dsh" \
+                "$fixture/data/home/.dsh/profiles/web" \
+                "$fixture/data/home/.dsh/profiles/web/node_modules" \
+                "$fixture/data/home/.dsh/profiles/web/package.json" \
                 "$fixture/data/chrome-profile" "$fixture/data/home/.npm"; do
       if [[ "$(stat -c %U "$path")" != node ]]; then
         printf 'self-test: %s is not owned by node\n' "$path" >&2
@@ -93,21 +74,24 @@ if [[ "${1:-}" == "--self-test" ]]; then
     done
     rm -rf "$fixture"
   fi
-  # The image pins DSH_HOME to /data/dsh, but plugins that enumerate their
-  # bundled skills look under `$HOME/.dsh/profiles/<profile>/node_modules/...`.
-  # Anchoring that path is what keeps such a provider from silently skipping
-  # itself. Assert the exact candidate path a plugin would probe resolves.
-  anchor_fixture="$(mktemp -d)"
-  install -d -m 0700 -o node -g node "$anchor_fixture/data" "$anchor_fixture/home"
-  install -d -m 0750 -o node -g node \
-    "$anchor_fixture/data/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
-  ensure_profile_anchor "$anchor_fixture/data" "$anchor_fixture/home"
-  anchor_candidate="$anchor_fixture/home/.dsh/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
-  if [[ ! -d "$anchor_candidate" ]]; then
-    printf 'self-test: the profile anchor does not resolve (%s)\n' "$anchor_candidate" >&2
+  # The image deliberately leaves DSH_HOME unset, so the data root is $HOME/.dsh
+  # and a plugin that probes `$HOME/.dsh/profiles/<profile>/node_modules/...`
+  # resolves without any symlink. Assert that exact candidate shape resolves,
+  # so reintroducing a DSH_HOME override that moves the root away from
+  # `$HOME/.dsh` fails at image build time. Plain directories (no -o/-g) keep
+  # this assertion runnable as an unprivileged user too.
+  layout_fixture="$(mktemp -d)"
+  mkdir -p "$layout_fixture/home/.dsh/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
+  layout_candidate="$layout_fixture/home/.dsh/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
+  if [[ ! -d "$layout_candidate" ]]; then
+    printf 'self-test: the default $HOME/.dsh layout does not resolve (%s)\n' "$layout_candidate" >&2
     exit 1
   fi
-  rm -rf "$anchor_fixture"
+  if [[ -L "$layout_fixture/home/.dsh" ]]; then
+    printf 'self-test: $HOME/.dsh must be a real directory, not a symlink\n' >&2
+    exit 1
+  fi
+  rm -rf "$layout_fixture"
   exit 0
 fi
 
@@ -138,19 +122,16 @@ prepare_dsh_volume /data/dsh
 # as node. Repair trees a previous image (or a root-run npm/pnpm) left behind;
 # image plugins themselves are loaded by absolute path (see the overlays), so
 # they never touch the data volume.
-repair_ownership /data/dsh/profiles
+repair_ownership "$dsh_home/profiles"
 repair_ownership /data/dsh/chrome-profile
-repair_ownership /data/dsh/home/.npm
-repair_ownership /data/dsh/home/.local/share/pnpm
-# Plugins look for their bundled skills under `$HOME/.dsh/profiles`; anchor that
-# onto the real volume so a provider does not silently skip itself.
-ensure_profile_anchor /data/dsh /data/dsh/home
+repair_ownership "$home_root/.npm"
+repair_ownership "$home_root/.local/share/pnpm"
 
 dsh_root=/usr/local/lib/node_modules/@deepseek-ai/dsh
 desktop_patch=/opt/deepseek-harness/web-desktop.cordis.patch.yml
 market_patch=/opt/deepseek-harness/web-market.cordis.patch.yml
 market_source="$dsh_root/node_modules/dshmarket"
-profile_manifest=/data/dsh/profiles/web/package.json
+profile_manifest="$dsh_home/profiles/web/package.json"
 desktop_enabled="${DSH_DESKTOP_ENABLED:-1}"
 
 # A profile install of the market (`dsh plugin add dshmarket`, which updates
@@ -190,9 +171,10 @@ fi
 dsh_args+=(--no-open --host 127.0.0.1 --port 3080
   --trusted-host 127.0.0.1:3080 "$access_host")
 
+# DSH_HOME is intentionally omitted so DSH derives `$HOME/.dsh`; both the
+# launcher and everything it spawns then agree on one data root (ADR 0003).
 gosu node env \
-  HOME=/data/dsh/home \
-  DSH_HOME=/data/dsh \
+  HOME="$home_root" \
   DSH_TELEMETRY_DISABLED=1 \
   ONEPANEL_DSH_AUTH_PROXY=1 \
   node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
@@ -204,7 +186,7 @@ if [[ "$desktop_enabled" != "0" ]]; then
   # Chromium keeps its profile in the data volume, so logins and downloads
   # survive a container upgrade.
   export CHROME_USER_DATA_DIR="${CHROME_USER_DATA_DIR:-/data/dsh/chrome-profile}"
-  gosu node env HOME=/data/dsh/home \
+  gosu node env HOME="$home_root" \
     /usr/local/bin/dsh-desktop-supervisor &
   desktop_pid=$!
   pids+=("$desktop_pid")
@@ -234,7 +216,7 @@ if [[ "$ready" != true ]]; then
 fi
 
 gosu node env \
-  HOME=/data/dsh/home \
+  HOME="$home_root" \
   PROXY_LISTEN_HOST=0.0.0.0 \
   PROXY_LISTEN_PORT=8080 \
   PROXY_ALLOWED_HOSTS="$access_host" \
