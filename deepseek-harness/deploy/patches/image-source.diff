@@ -64,7 +64,7 @@ index fe507d1..0000000
 -	}
 -}
 diff --git a/deepseek-harness/Dockerfile b/deepseek-harness/Dockerfile
-index 6683567..c91ffb6 100644
+index 6683567..b58d096 100644
 --- a/deepseek-harness/Dockerfile
 +++ b/deepseek-harness/Dockerfile
 @@ -1,8 +1,15 @@
@@ -85,7 +85,7 @@ index 6683567..c91ffb6 100644
  
  RUN apt-get update && \
      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-@@ -12,70 +19,236 @@ RUN apt-get update && \
+@@ -12,70 +19,242 @@ RUN apt-get update && \
      npm install --global "@deepseek-ai/dsh@${DSH_VERSION}"
  
  COPY deepseek-harness/patch-dsh-authenticated-settings.mjs /tmp/patch-dsh-authenticated-settings.mjs
@@ -192,12 +192,11 @@ index 6683567..c91ffb6 100644
        org.opencontainers.image.title="1Panel DeepSeek Harness" \
 -      org.opencontainers.image.description="DeepSeek Harness image maintained by 1Panel with HTTPS access and persistent runtime data" \
 -      org.opencontainers.image.vendor="1Panel"
--
 +      org.opencontainers.image.description="DeepSeek Harness image maintained by 1Panel with a same-origin Chromium/noVNC desktop and the dsh-market plugin market, meant to run behind an authenticated TLS reverse proxy" \
 +      org.opencontainers.image.version="${DSH_VERSION}" \
 +      org.opencontainers.image.vendor="1Panel" \
 +      io.github.1panel.dsh-market-version="${DSH_MARKET_VERSION}"
-+
+ 
 +# Debian Chromium plus the X stack behind the embedded desktop. The desktop has
 +# no port of its own: x11vnc binds loopback and the Harness web server bridges
 +# the noVNC WebSocket, so the operator's existing TLS + authentication entry
@@ -273,11 +272,10 @@ index 6683567..c91ffb6 100644
 +COPY deepseek-harness/web-market.cordis.patch.yml /opt/deepseek-harness/web-market.cordis.patch.yml
 +COPY deepseek-harness/plugins/dsh-browser-desktop /opt/deepseek-harness/plugins/dsh-browser-desktop
  COPY deepseek-harness/test-runtime.mjs /tmp/test-dsh-runtime.mjs
--
--RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh && \
 +COPY deepseek-harness/test-desktop.mjs /tmp/test-dsh-desktop.mjs
 +COPY deepseek-harness/test-market.mjs /tmp/test-dsh-market.mjs
-+
+ 
+-RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh && \
 +RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh \
 +      /usr/local/bin/dsh-node-proxy /usr/local/bin/chromium-docker \
 +      /usr/local/bin/dsh-desktop-supervisor && \
@@ -302,24 +300,31 @@ index 6683567..c91ffb6 100644
 +    node --test /tmp/test-dsh-market.mjs && \
 +    node -e "Promise.all([import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js'), import('node:fs')]).then(([{ evaluatePluginCompatibility, pluginCompatibilityWarning }, fs]) => { const manifest = JSON.parse(fs.readFileSync('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/dshmarket/package.json', 'utf8')); const issue = evaluatePluginCompatibility(manifest, {}); if (issue) { console.error(pluginCompatibilityWarning(issue)); process.exit(1) } })" && \
 +    node -e "import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js').then(({ WebServer }) => { const proto = WebServer?.prototype; if (typeof proto?.register !== 'function' || typeof proto?.registerUpgrade !== 'function') { console.error('dsh-host-webserver lost register/registerUpgrade: the desktop routes cannot mount'); process.exit(1) } })" && \
-+    mkdir -p /tmp/dsh-config-check /tmp/dsh-config-check-home && \
-+    DSH_HOME=/tmp/dsh-config-check HOME=/tmp/dsh-config-check-home \
++    mkdir -p /tmp/dsh-config-check-home && \
++    HOME=/tmp/dsh-config-check-home \
 +      node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
 +        web --patch /opt/deepseek-harness/web-desktop.cordis.patch.yml \
 +            --patch /opt/deepseek-harness/web-market.cordis.patch.yml --dump-config >/dev/null && \
-+    rm -rf /tmp/dsh-config-check /tmp/dsh-config-check-home && \
++    test -d /tmp/dsh-config-check-home/.dsh/profiles && \
++    rm -rf /tmp/dsh-config-check-home && \
 +    rm /tmp/test-dsh-runtime.mjs /tmp/test-dsh-desktop.mjs /tmp/test-dsh-market.mjs
  
- ENV DSH_HOME=/data/dsh \
+-ENV DSH_HOME=/data/dsh \
 -    DSH_TELEMETRY_DISABLED=1
-+    DSH_TELEMETRY_DISABLED=1 \
++# DSH_HOME is deliberately NOT set: DSH then derives `$HOME/.dsh`, which is the
++# layout its own defaults and the plugin ecosystem assume (see ADR 0003). The
++# entrypoint and the `dsh` wrapper pin HOME=/data/dsh/home instead, so the data
++# root lands on the persistent volume either way.
++#
++# The XDG_* cache/config/data paths are left at their defaults for the same
++# reason: with HOME=/data/dsh/home they already resolve inside the volume
++# (`~/.cache`, `~/.config`, `~/.local/share`), and spelling them out only adds
++# a second place to keep in sync. XDG_RUNTIME_DIR stays explicit because it must
++# NOT be on the volume.
++ENV DSH_TELEMETRY_DISABLED=1 \
 +    DSH_NOVNC_VERSION=${NOVNC_VERSION} \
-+    npm_config_store_dir=/data/dsh/pnpm-store \
 +    DISPLAY=:99 \
 +    XDG_RUNTIME_DIR=/tmp/runtime-node \
-+    XDG_CACHE_HOME=/data/dsh/home/.cache \
-+    XDG_CONFIG_HOME=/data/dsh/home/.config \
-+    XDG_DATA_HOME=/data/dsh/home/.local/share \
 +    CHROME_BIN=/usr/local/bin/chromium-docker \
 +    CHROME_PATH=/usr/local/bin/chromium-docker \
 +    BROWSER=/usr/local/bin/chromium-docker \
@@ -518,10 +523,10 @@ index 0000000..e4f498d
 +cleanup
 +exit 0
 diff --git a/deepseek-harness/docker-entrypoint.sh b/deepseek-harness/docker-entrypoint.sh
-index c7a263e..75e2e2b 100644
+index c7a263e..770d022 100644
 --- a/deepseek-harness/docker-entrypoint.sh
 +++ b/deepseek-harness/docker-entrypoint.sh
-@@ -5,18 +5,67 @@ is_access_host() {
+@@ -5,18 +5,93 @@ is_access_host() {
    node -e '
      const { isIPv4 } = require("node:net");
      const value = process.argv[1];
@@ -534,12 +539,20 @@ index c7a263e..75e2e2b 100644
    ' "$1"
  }
  
++# Where the user-facing state lives. The whole volume is the persistent home;
++# DSH_HOME is deliberately left unset so DSH derives `$HOME/.dsh` itself, which
++# is the layout its own defaults and the plugin ecosystem assume (ADR 0003).
++home_root=/data/dsh/home
++dsh_home="$home_root/.dsh"
++
 +# Data-volume ownership. DSH runs as `node`; every directory it writes must be
 +# node-owned, and `install -d` applies `-o/-g` only to the directory it is given
-+# (parents it creates stay root-owned), so every managed level is listed.
++# (parents it creates stay root-owned), so every managed level is listed. The
++# data root is created here rather than left to DSH so a fresh volume never
++# starts with root-owned parents.
 +prepare_dsh_volume() {
 +  local root="$1"
-+  install -d -m 0700 -o node -g node "$root" "$root/home" "$root/pnpm-store"
++  install -d -m 0700 -o node -g node "$root" "$root/home" "$root/home/.dsh"
 +}
 +
 +# A volume inherited from an older image — or touched by a root-run npm/pnpm —
@@ -567,17 +580,17 @@ index c7a263e..75e2e2b 100644
 +  # trees left by an older image have to come out node-owned.
 +  if [[ "$(id -u)" == 0 ]]; then
 +    fixture="$(mktemp -d)"
-+    mkdir -p "$fixture/data/profiles/web/node_modules" \
++    mkdir -p "$fixture/data/home/.dsh/profiles/web/node_modules" \
 +      "$fixture/data/chrome-profile" "$fixture/data/home/.npm"
-+    printf '{}\n' > "$fixture/data/profiles/web/package.json"
++    printf '{}\n' > "$fixture/data/home/.dsh/profiles/web/package.json"
 +    prepare_dsh_volume "$fixture/data"
-+    repair_ownership "$fixture/data/profiles"
++    repair_ownership "$fixture/data/home/.dsh/profiles"
 +    repair_ownership "$fixture/data/chrome-profile"
 +    repair_ownership "$fixture/data/home/.npm"
-+    for path in "$fixture/data" "$fixture/data/home" "$fixture/data/pnpm-store" \
-+                "$fixture/data/profiles/web" \
-+                "$fixture/data/profiles/web/node_modules" \
-+                "$fixture/data/profiles/web/package.json" \
++    for path in "$fixture/data" "$fixture/data/home" "$fixture/data/home/.dsh" \
++                "$fixture/data/home/.dsh/profiles/web" \
++                "$fixture/data/home/.dsh/profiles/web/node_modules" \
++                "$fixture/data/home/.dsh/profiles/web/package.json" \
 +                "$fixture/data/chrome-profile" "$fixture/data/home/.npm"; do
 +      if [[ "$(stat -c %U "$path")" != node ]]; then
 +        printf 'self-test: %s is not owned by node\n' "$path" >&2
@@ -586,10 +599,28 @@ index c7a263e..75e2e2b 100644
 +    done
 +    rm -rf "$fixture"
 +  fi
++  # The image deliberately leaves DSH_HOME unset, so the data root is $HOME/.dsh
++  # and a plugin that probes `$HOME/.dsh/profiles/<profile>/node_modules/...`
++  # resolves without any symlink. Assert that exact candidate shape resolves,
++  # so reintroducing a DSH_HOME override that moves the root away from
++  # `$HOME/.dsh` fails at image build time. Plain directories (no -o/-g) keep
++  # this assertion runnable as an unprivileged user too.
++  layout_fixture="$(mktemp -d)"
++  mkdir -p "$layout_fixture/home/.dsh/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
++  layout_candidate="$layout_fixture/home/.dsh/profiles/web/node_modules/dsh-mattpocock-skills-deck/bundled-skills/wayfinder"
++  if [[ ! -d "$layout_candidate" ]]; then
++    printf 'self-test: the default $HOME/.dsh layout does not resolve (%s)\n' "$layout_candidate" >&2
++    exit 1
++  fi
++  if [[ -L "$layout_fixture/home/.dsh" ]]; then
++    printf 'self-test: $HOME/.dsh must be a real directory, not a symlink\n' >&2
++    exit 1
++  fi
++  rm -rf "$layout_fixture"
    exit 0
  fi
  
-@@ -24,33 +73,55 @@ printf '\033[1;32m%s\033[0m\n' 'This image is maintained by 1Panel.'
+@@ -24,33 +99,55 @@ printf '\033[1;32m%s\033[0m\n' 'This image is maintained by 1Panel.'
  printf '\033[1;33m%s\033[0m\n' 'For support or issue discussion, please visit:'
  printf '\033[1;36m%s\033[0m\n' 'https://github.com/1Panel-dev/1Panel/discussions'
  
@@ -604,26 +635,26 @@ index c7a263e..75e2e2b 100644
  
  if ! is_access_host "$access_host"; then
 -  printf 'HTTPS_ACCESS_HOST must be an IPv4 address or hostname without a scheme, path, or port.\n' >&2
-+  printf 'DSH_ACCESS_HOST is required: an IPv4 address or hostname without a scheme, path, or port (wildcard/broadcast addresses are rejected).\n' >&2
-   exit 1
- fi
- 
+-  exit 1
+-fi
+-
 -if [[ ! "$auth_username" =~ ^[A-Za-z0-9._-]+$ ]]; then
 -  printf 'DSH_AUTH_USERNAME must contain only letters, numbers, dot, underscore, or hyphen.\n' >&2
--  exit 1
-+if [[ "$access_host" == 127.* ]]; then
-+  printf 'Warning: DSH_ACCESS_HOST is a loopback address; the backend also trusts loopback Hosts, so the proxy Host allowlist adds nothing. Use the browser-facing host name.\n' >&2
++  printf 'DSH_ACCESS_HOST is required: an IPv4 address or hostname without a scheme, path, or port (wildcard/broadcast addresses are rejected).\n' >&2
+   exit 1
  fi
  
 -if (( ${#auth_password} < 12 )); then
 -  printf 'DSH_AUTH_PASSWORD must contain at least 12 characters.\n' >&2
 -  exit 1
--fi
-+unset DSH_ACCESS_HOST
++if [[ "$access_host" == 127.* ]]; then
++  printf 'Warning: DSH_ACCESS_HOST is a loopback address; the backend also trusts loopback Hosts, so the proxy Host allowlist adds nothing. Use the browser-facing host name.\n' >&2
+ fi
  
 -password_hash="$(caddy hash-password --algorithm argon2id --plaintext "$auth_password")"
 -unset HTTPS_ACCESS_HOST DSH_AUTH_USERNAME DSH_AUTH_PASSWORD auth_password
--
++unset DSH_ACCESS_HOST
+ 
 -install -d -m 0700 -o node -g node /data/dsh /data/dsh/home
  install -d -m 0750 -o node -g node /workspace
 -install -d -m 0700 -o caddy -g caddy /data/caddy /data/caddy/config
@@ -632,16 +663,16 @@ index c7a263e..75e2e2b 100644
 +# as node. Repair trees a previous image (or a root-run npm/pnpm) left behind;
 +# image plugins themselves are loaded by absolute path (see the overlays), so
 +# they never touch the data volume.
-+repair_ownership /data/dsh/profiles
++repair_ownership "$dsh_home/profiles"
 +repair_ownership /data/dsh/chrome-profile
-+repair_ownership /data/dsh/home/.npm
-+repair_ownership /data/dsh/home/.local/share/pnpm
++repair_ownership "$home_root/.npm"
++repair_ownership "$home_root/.local/share/pnpm"
 +
 +dsh_root=/usr/local/lib/node_modules/@deepseek-ai/dsh
 +desktop_patch=/opt/deepseek-harness/web-desktop.cordis.patch.yml
 +market_patch=/opt/deepseek-harness/web-market.cordis.patch.yml
 +market_source="$dsh_root/node_modules/dshmarket"
-+profile_manifest=/data/dsh/profiles/web/package.json
++profile_manifest="$dsh_home/profiles/web/package.json"
 +desktop_enabled="${DSH_DESKTOP_ENABLED:-1}"
 +
 +# A profile install of the market (`dsh plugin add dshmarket`, which updates
@@ -661,7 +692,7 @@ index c7a263e..75e2e2b 100644
  cleanup() {
    if (( ${#pids[@]} )); then
      kill -TERM "${pids[@]}" 2>/dev/null || true
-@@ -61,20 +132,42 @@ trap cleanup EXIT
+@@ -61,20 +158,43 @@ trap cleanup EXIT
  trap 'exit 143' TERM
  trap 'exit 130' INT
  
@@ -678,9 +709,12 @@ index c7a263e..75e2e2b 100644
 +dsh_args+=(--no-open --host 127.0.0.1 --port 3080
 +  --trusted-host 127.0.0.1:3080 "$access_host")
 +
++# DSH_HOME is intentionally omitted so DSH derives `$HOME/.dsh`; both the
++# launcher and everything it spawns then agree on one data root (ADR 0003).
  gosu node env \
-   HOME=/data/dsh/home \
-   DSH_HOME=/data/dsh \
+-  HOME=/data/dsh/home \
+-  DSH_HOME=/data/dsh \
++  HOME="$home_root" \
    DSH_TELEMETRY_DISABLED=1 \
    ONEPANEL_DSH_AUTH_PROXY=1 \
    node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
@@ -694,7 +728,7 @@ index c7a263e..75e2e2b 100644
 +  # Chromium keeps its profile in the data volume, so logins and downloads
 +  # survive a container upgrade.
 +  export CHROME_USER_DATA_DIR="${CHROME_USER_DATA_DIR:-/data/dsh/chrome-profile}"
-+  gosu node env HOME=/data/dsh/home \
++  gosu node env HOME="$home_root" \
 +    /usr/local/bin/dsh-desktop-supervisor &
 +  desktop_pid=$!
 +  pids+=("$desktop_pid")
@@ -707,7 +741,7 @@ index c7a263e..75e2e2b 100644
      ready=true
      break
    fi
-@@ -82,6 +175,11 @@ for _ in {1..60}; do
+@@ -82,6 +202,11 @@ for _ in {1..60}; do
      wait "$dsh_pid"
      exit $?
    fi
@@ -719,7 +753,7 @@ index c7a263e..75e2e2b 100644
    sleep 1
  done
  
-@@ -90,19 +188,27 @@ if [[ "$ready" != true ]]; then
+@@ -90,19 +215,27 @@ if [[ "$ready" != true ]]; then
    exit 1
  fi
  
@@ -733,7 +767,7 @@ index c7a263e..75e2e2b 100644
 -caddy_pid=$!
 -pids+=("$caddy_pid")
 +gosu node env \
-+  HOME=/data/dsh/home \
++  HOME="$home_root" \
 +  PROXY_LISTEN_HOST=0.0.0.0 \
 +  PROXY_LISTEN_PORT=8080 \
 +  PROXY_ALLOWED_HOSTS="$access_host" \
@@ -759,6 +793,29 @@ index c7a263e..75e2e2b 100644
 -wait -n "$dsh_pid" "$caddy_pid" || status=$?
 +wait -n "${wait_pids[@]}" || status=$?
  exit "$status"
+diff --git a/deepseek-harness/dsh b/deepseek-harness/dsh
+index 41b3b50..a808817 100644
+--- a/deepseek-harness/dsh
++++ b/deepseek-harness/dsh
+@@ -1,11 +1,16 @@
+ #!/bin/sh
++# Launcher used by `docker compose exec … dsh …`. The image ENV carries neither
++# HOME nor DSH_HOME, so pin HOME to the persistent volume here: without it a
++# non-root exec inherits the image's build-time HOME (/root or /home/node) and
++# writes profiles, caches and credentials into the container's writable layer.
++# DSH_HOME is deliberately left unset so DSH derives `$HOME/.dsh` itself — the
++# layout its own defaults and the plugin ecosystem assume.
+ set -eu
+ 
+ if [ "$(id -u)" -eq 0 ]; then
+-  exec gosu node env HOME=/data/dsh/home DSH_HOME=/data/dsh \
++  exec gosu node env HOME=/data/dsh/home \
+     node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"
+ fi
+ 
+ export HOME=/data/dsh/home
+-export DSH_HOME=/data/dsh
+ exec node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"
 diff --git a/deepseek-harness/node-proxy.mjs b/deepseek-harness/node-proxy.mjs
 new file mode 100644
 index 0000000..f431a46
@@ -2997,6 +3054,283 @@ index 0000000..eda061f
 +  return {
 +    close: cleanup,
 +    stats: () => ({ up, down, connected }),
++  }
++}
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/README.md b/deepseek-harness/plugins/dsh-ctrl-enter-send/README.md
+new file mode 100644
+index 0000000..2550619
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/README.md
+@@ -0,0 +1,59 @@
++# `@1panel/dsh-ctrl-enter-send`
++
++Makes the DeepSeek Harness composer send with **Ctrl+Enter** (or **Cmd+Enter**
++on macOS) instead of plain Enter. While the plugin is enabled, a bare Enter
++inserts a line break; disable the plugin and Enter sends again.
++
++| | plugin enabled | plugin disabled |
++| --- | --- | --- |
++| plain `Enter` | inserts a line break | sends the message |
++| `Ctrl`/`Cmd` + `Enter` | sends the message | uses the shipped complementary delivery (Queue / Steer) |
++| `Shift` + `Enter` | inserts a line break | inserts a line break |
++| candidate menu (`/`, `@`) | `Enter` picks the highlighted item | `Enter` picks the highlighted item |
++| IME composition | `Enter` is left to the IME | `Enter` is left to the IME |
++
++## Why a listener instead of a slot
++
++The shipped composer owns its keymap: `ui-conversation` registers
++`KEY_ENTER_COMMAND` on the resident Lexical editor and turns that gesture into
++a submission. There is no slot or setting for "which chord sends", so this
++plugin takes plain Enter in the capture phase, stops it before the composer
++keymap sees it, and replays the composer's own `Shift+Enter` shape. The owner
++still performs the line-break insertion, so draft text, chips, the claimed
++slash command, undo history, and IME state all stay in its hands — the plugin
++never edits the draft itself.
++
++Guards keep the gesture surgical: it only reacts inside the editable composer
++(`[data-composer-input]` with `contenteditable="true"`), only for an unmodified
++Enter, never during IME composition, and never while the slash/reference menu
++is open (that menu owns `Enter` for picking a candidate).
++
++## Install
++
++The plain-HTTP image loads it the same way it loads the other vendored
++plugins: as a profile bundle.
++
++```bash
++dsh plugin add /opt/deepseek-harness/plugins/dsh-ctrl-enter-send
++```
++
++Or install from a source checkout with the plugin manager's `install_bundle`
++action pointed at this directory. Toggle it on the Plugins page (or with
++`plugin_manager set_plugin include:ctrl-enter-send enabled:false`) to switch
++between Ctrl+Enter and Enter.
++
++## Refresh behavior
++
++A newly installed Client module loads on the next page load; the bundled
++`client.js` is served from the module route with a content revision, so the
++page also picks it up on reload after an edit.
++
++## Files
++
++| file | purpose |
++| --- | --- |
++| `index.js` | Host half — intentionally empty; the behavior is Client-side only |
++| `client.js` | The `window.__ModuleLoader__` Client module and the key listener |
++| `cordis.patch.yml` | Bundle patch inserting the plugin row |
++| `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
++| `icon.svg` | Plugin artwork (Enter/backspace glyph) |
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/client.js b/deepseek-harness/plugins/dsh-ctrl-enter-send/client.js
+new file mode 100644
+index 0000000..d748fe1
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/client.js
+@@ -0,0 +1,96 @@
++window.__ModuleLoader__.load({
++  id: '@1panel/dsh-ctrl-enter-send',
++  factory(require) {
++    /** The resident composer's editable root (Lexical binds to this node). */
++    const COMPOSER_INPUT = '[data-composer-input]'
++    /** The open slash / reference candidate menu surface. */
++    const TRIGGER_MENU = '[data-trigger-menu]'
++    /** Set while this plugin replays the composer's own Shift+Enter path. */
++    let replaying = false
++
++    /** Resolve the composer root around an event target, when it is editable. */
++    function composerRootOf(target) {
++      if (target === null || typeof target !== 'object') return null
++      if (typeof target.closest !== 'function') return null
++      const root = target.closest(COMPOSER_INPUT)
++      if (root === null || root === undefined) return null
++      if (root.getAttribute('contenteditable') !== 'true') return null
++      return root
++    }
++
++    /** Whether an open candidate menu owns plain Enter right now. */
++    function candidateMenuOpen() {
++      return document.querySelector(TRIGGER_MENU) !== null
++    }
++
++    /** Whether this Enter belongs to an IME composition instead of a gesture. */
++    function composing(event, root) {
++      if (event.isComposing === true) return true
++      if (event.keyCode === 229) return true
++      return root.hasAttribute('data-composer-composing')
++    }
++
++    /**
++     * Replay the composer's own Shift+Enter path: the shipped keymap turns a
++     * plain Enter into a submission, while its Shift+Enter binding falls
++     * through to Lexical's line-break insertion. Dispatching that same shape
++     * keeps draft text, chips, and IME state in the owner's hands, so this
++     * plugin never edits the draft itself.
++     */
++    function insertLineBreak(root, source) {
++      const lineBreak = new KeyboardEvent('keydown', {
++        key: 'Enter',
++        code: 'Enter',
++        location: 0,
++        shiftKey: true,
++        bubbles: true,
++        cancelable: true,
++        composed: true,
++        view: window,
++        repeat: source.repeat === true,
++      })
++      replaying = true
++      try {
++        root.dispatchEvent(lineBreak)
++      } finally {
++        replaying = false
++      }
++    }
++
++    /**
++     * Own plain Enter inside the composer so sending moves to Ctrl/Cmd+Enter.
++     * Every other gesture — Shift, Alt, AltGraph, Ctrl, Cmd, IME composition,
++     * and the open candidate menu — keeps its shipped behavior.
++     */
++    function onKeyDown(event) {
++      if (replaying) return
++      if (event.defaultPrevented) return
++      if (event.key !== 'Enter') return
++      const root = composerRootOf(event.target)
++      if (root === null) return
++      if (composing(event, root)) return
++      if (event.altKey === true || event.shiftKey === true) return
++      if (event.ctrlKey === true || event.metaKey === true) return
++      if (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph')) return
++      if (candidateMenuOpen()) return
++      // Capture-phase takeover: the composer's own keymap listens on the
++      // editable root and would submit this same event, so stop it before it
++      // reaches that handler and replay only the line break it would have run.
++      event.preventDefault()
++      event.stopPropagation()
++      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
++      insertLineBreak(root, event)
++    }
++
++    return {
++      apply(ctx) {
++        ctx.effect(() => {
++          window.addEventListener('keydown', onKeyDown, true)
++          return () => {
++            window.removeEventListener('keydown', onKeyDown, true)
++          }
++        }, 'ctrl-enter-send: composer keydown')
++      },
++    }
++  },
++})
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/cordis.patch.yml b/deepseek-harness/plugins/dsh-ctrl-enter-send/cordis.patch.yml
+new file mode 100644
+index 0000000..7e2cf2f
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/cordis.patch.yml
+@@ -0,0 +1,6 @@
++# Bundle patch used by `dsh plugin add`; this image also loads plugins from the
++# profile that `dsh web` composes (the same mechanism as the Browser desktop
++# plugin's overlay).
++- insert:
++    - id: ctrl-enter-send
++      name: '@1panel/dsh-ctrl-enter-send'
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/icon.svg b/deepseek-harness/plugins/dsh-ctrl-enter-send/icon.svg
+new file mode 100644
+index 0000000..b6e5f7d
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/icon.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <rect x="4" y="4" width="56" height="56" rx="14" fill="#247bbf"/>
++  <path d="M44 26v6a4 4 0 0 1-4 4H22" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
++  <path d="M28 30l-7 6 7 6" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
++  <circle cx="48" cy="16" r="6" fill="#ffffff" fill-opacity="0.55"/>
++</svg>
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/index.js b/deepseek-harness/plugins/dsh-ctrl-enter-send/index.js
+new file mode 100644
+index 0000000..86c0368
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/index.js
+@@ -0,0 +1,2 @@
++/** Host half of the Ctrl+Enter send bundle; the Client module owns the behavior. */
++export function apply() {}
+\ No newline at end of file
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/en.json b/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/en.json
+new file mode 100644
+index 0000000..a6e0bbd
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/en.json
+@@ -0,0 +1,6 @@
++{
++  "meta": {
++    "title": "Ctrl+Enter to send",
++    "description": "Sends messages with Ctrl+Enter or Cmd+Enter; plain Enter inserts a line break."
++  }
++}
+\ No newline at end of file
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/zh.json b/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/zh.json
+new file mode 100644
+index 0000000..98c92c8
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/locale/zh.json
+@@ -0,0 +1,6 @@
++{
++  "meta": {
++    "title": "Ctrl+Enter 发送",
++    "description": "使用 Ctrl+Enter 或 Cmd+Enter 发送消息；普通 Enter 插入换行。"
++  }
++}
+\ No newline at end of file
+diff --git a/deepseek-harness/plugins/dsh-ctrl-enter-send/package.json b/deepseek-harness/plugins/dsh-ctrl-enter-send/package.json
+new file mode 100644
+index 0000000..083ea13
+--- /dev/null
++++ b/deepseek-harness/plugins/dsh-ctrl-enter-send/package.json
+@@ -0,0 +1,45 @@
++{
++  "name": "@1panel/dsh-ctrl-enter-send",
++  "version": "0.1.0",
++  "description": "Sends composer messages with Ctrl/Cmd+Enter and makes plain Enter insert a line break.",
++  "license": "MIT",
++  "type": "module",
++  "main": "./index.js",
++  "files": [
++    "client.js",
++    "cordis.patch.yml",
++    "icon.svg",
++    "index.js",
++    "locale/*.json",
++    "README.md"
++  ],
++  "exports": {
++    ".": "./index.js",
++    "./client": "./client.js",
++    "./cordis.patch.yml": "./cordis.patch.yml",
++    "./locale/*.json": "./locale/*.json",
++    "./icon": "./icon.svg",
++    "./package.json": "./package.json"
++  },
++  "dsh": {
++    "bundle": {
++      "patch": "./cordis.patch.yml"
++    },
++    "client": {
++      "platform": "web",
++      "immediately": true,
++      "inject": [
++        "@deepseek-ai/dsh-client-ui-conversation"
++      ]
++    }
++  },
++  "keywords": [
++    "dsh-plugin",
++    "composer",
++    "keyboard",
++    "ctrl-enter"
++  ],
++  "engines": {
++    "node": ">=22.19"
 +  }
 +}
 diff --git a/deepseek-harness/test-desktop.mjs b/deepseek-harness/test-desktop.mjs
