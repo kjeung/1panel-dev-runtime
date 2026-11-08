@@ -5,7 +5,7 @@
 > 重建前先读本文件；照着敲时再去 `RESTORE.local.md` 抄值。
 
 - 采集时间：2026-11-08
-- 采集时的仓库提交：`0834ee3`（plain-http）
+- 采集时的仓库提交：`0834ee3`（`main` 分支）
 - **重要**：自 ADR 0003 起镜像不再覆盖 `DSH_HOME`。数据根是
   `/data/dsh/home/.dsh`，**不是** `/data/dsh`。旧版部署的卷不会自动迁移。
 
@@ -172,8 +172,8 @@ writing-beats writing-for-agents writing-fragments writing-shape`
 ## 6. 重建步骤（照抄）
 
 ```bash
-# 1. 取代码（plain-http 分支，含 ADR 0003 的布局还原）
-git clone -b plain-http https://github.com/kjeung/1panel-dev-runtime.git
+# 1. 取代码（main 分支，含 ADR 0003 的布局还原）
+git clone -b main https://github.com/kjeung/1panel-dev-runtime.git
 cd 1panel-dev-runtime/deepseek-harness/deploy
 
 # 2. 重建 .env（值见本文件第 2 节）
