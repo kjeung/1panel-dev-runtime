@@ -2,13 +2,15 @@
 # drift apart (for example installing Browser Use for an older DSH than the
 # image actually runs). Each stage re-declares the ARG without a value and
 # inherits this one; `--build-arg DSH_VERSION=...` still overrides all of them.
-ARG DSH_VERSION=0.2.1-rc.5
+ARG DSH_VERSION=0.2.2-rc.1
 # The community plugin market is not a DSH dependency and its peer range tracks
 # the DSH minor line; bump it together with DSH_VERSION (see SYNC-UPSTREAM.md §5).
 ARG DSH_MARKET_VERSION=1.73.9
 
 FROM node:24-bookworm-slim AS dsh-builder
 
+# Stages re-declare the ARG without a value so they inherit the global default
+# above; only the first `ARG DSH_VERSION=` in this file carries a value.
 ARG DSH_VERSION
 
 RUN apt-get update && \

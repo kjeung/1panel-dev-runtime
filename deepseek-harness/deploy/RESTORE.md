@@ -17,12 +17,13 @@
 |---|---|---|
 | 镜像名（本地构建） | `deepseek-harness:plain` | `docker-compose.yml` 的 `image:` 默认 |
 | 镜像名（CI 发布） | `kjeung/deepseek-harness-plain` | `.github/workflows/deepseek-harness-release.yml` |
-| `DSH_VERSION` | `0.2.1-rc.5` | Dockerfile `ARG` / compose / workflow 三处一致 |
+| `DSH_VERSION` | `0.2.2-rc.1` | Dockerfile `ARG` / compose / workflow 三处一致 |
 | `DSH_MARKET_VERSION` | `1.73.9` | 同上 |
-| 运行时实际 DSH 版本 | `0.2.1-rc.5`（已验证） | `dsh -V` |
+| 运行时实际 DSH 版本 | `0.2.2-rc.1` | `dsh -V` |
 
-> 上游 `upstream/dev` 已把默认推到 `0.2.2-rc.1`。**本部署仍固定在 `0.2.1-rc.5`**，
-> 重建时不要顺手升级——升 minor 要复核 dshmarket 的 peer 范围（`SYNC-UPSTREAM.md` §5）。
+> 版本随上游 `upstream/dev` 走到 `0.2.2-rc.1`（合并于 2026-11-08）。dshmarket 的 peer 范围
+> 写的是 `^0.2.1-rc.1`，DSH 的兼容性检查以 `includePrerelease: true` 求值，因此 `0.2.2-rc.1`
+> 仍判为兼容；再往上跨 minor 时要重新复核（`SYNC-UPSTREAM.md` §5）。
 
 ## 2. 部署入口配置（`deploy/.env`）
 
@@ -203,7 +204,7 @@ docker compose restart deepseek-harness
 | `docker compose ps` | `(healthy)` |
 | `ls /data/dsh/home/.dsh/profiles` | 有 `web` |
 | 界面技能横幅 | **不出现**"核心技能套件缺失" |
-| `docker compose exec deepseek-harness dsh --version` | `0.2.1-rc.5` |
+| `docker compose exec deepseek-harness dsh --version` | `0.2.2-rc.1` |
 | 模型下拉 | 能看到 `gpt-6-sol`、`monk-*`、`agnes-*`、`deepseek-v4.1-flash`（trae） |
 | 默认模型 | `trae / deepseek-v4.1-flash / high` |
 

@@ -315,8 +315,8 @@ Traefik 排障要点：
 | 变量 | 示例值 | 默认值 | 说明 |
 |---|---|---|---|
 | `DSH_HTTP_PORT` | `8081` | `8080` | 宿主机回环监听端口，映射到容器 8080。 |
-| `DSH_IMAGE` | `kjeung/deepseek-harness-plain:0.2.1-rc.5` | `deepseek-harness:plain` | 使用已构建镜像时设置，并删掉 compose 的 `build:` + `pull_policy:` 段。**不要指向 Caddy 版 `1panel/deepseek-harness:<版本>`。** |
-| `DSH_VERSION` | `0.2.1-rc.5` | `0.2.1-rc.5` | 构建参数，决定镜像内 dsh 版本。 |
+| `DSH_IMAGE` | `kjeung/deepseek-harness-plain:0.2.2-rc.1` | `deepseek-harness:plain` | 使用已构建镜像时设置，并删掉 compose 的 `build:` + `pull_policy:` 段。**不要指向 Caddy 版 `1panel/deepseek-harness:<版本>`。** |
+| `DSH_VERSION` | `0.2.2-rc.1` | `0.2.2-rc.1` | 构建参数，决定镜像内 dsh 版本。 |
 | `DSH_MARKET_VERSION` | `1.73.9` | `1.73.9` | 构建参数，决定镜像内置的 dshmarket 版本；独立于 DSH 版本升级，DSH 换 minor 时复核 peer 范围。 |
 | `DSH_DATA_DIR` / `WORKSPACE_DIR` | `./data/dsh` / `./workspace` | 同左 | 持久化目录。 |
 

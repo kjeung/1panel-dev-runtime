@@ -36,7 +36,7 @@ services:
       context: ../..
       dockerfile: deepseek-harness/Dockerfile
       args:
-        DSH_VERSION: ${DSH_VERSION:-0.2.1-rc.5}
+        DSH_VERSION: ${DSH_VERSION:-0.2.2-rc.1}
         # 社区插件市场版本，独立于 DSH 版本升级（DSH 换 minor 时要同步复核 peer 范围）
         DSH_MARKET_VERSION: ${DSH_MARKET_VERSION:-1.73.9}
     container_name: deepseek-harness
