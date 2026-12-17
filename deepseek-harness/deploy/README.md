@@ -265,7 +265,8 @@ Traefik 排障要点：
 | `DSH_HOME` | **不设置** | 镜像刻意不设：DSH 因此按官方默认派生 `$HOME/.dsh`，即 `/data/dsh/home/.dsh`（profiles、settings、凭据、会话、日志）。**不要**在 compose/`.env` 里覆盖它——一旦它的值不等于 `$HOME/.dsh`，按默认布局硬编码 `~/.dsh` 的插件就会找不到自己的 profile 与随包技能（ADR 0003）。 |
 | `DSH_TELEMETRY_DISABLED` | `1` | 任意非空值都表示关闭遥测；写 `0` 也关闭。 |
 | `HOME` | `/data/dsh/home` | 入口脚本与 `dsh` 包装脚本设置，落在 `/data/dsh` 卷内；数据根由它派生。 |
-| `ONEPANEL_DSH_AUTH_PROXY` | `1` | 入口脚本写死。它配合镜像补丁让 DSH 跳过自身浏览器认证。**删掉它 → `GET /` 401，容器起不来。** |
+| `ONEPANEL_DSH_AUTH_PROXY` | `1` | 入口脚本写死。它配合镜像补丁让 DSH 信任转发进程：0.2.x 跳过浏览器认证；0.3+ 由下方令牌经认证提供器放行。**删掉它 → `GET /` 401，容器起不来。** |
+| `ONEPANEL_DSH_PROXY_TOKEN` | 每次启动随机生成 | 入口脚本同时传给 dsh 后端与转发进程；转发进程向上游注入 `X-1Panel-Dsh-Token`，并剥离客户端伪造的同名头。回环 `GET /` 例外仅供就绪/健康检查。 |
 | `PROXY_LISTEN_HOST` / `PROXY_LISTEN_PORT` / `PROXY_ALLOWED_HOSTS` | `0.0.0.0` / `8080` / 由 `DSH_ACCESS_HOST` 派生 | 入口脚本传给转发进程，一般不用管。 |
 
 > 缓存类路径（`XDG_CACHE_HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`）与 pnpm store 都**不再显式设置**，
@@ -315,9 +316,9 @@ Traefik 排障要点：
 | 变量 | 示例值 | 默认值 | 说明 |
 |---|---|---|---|
 | `DSH_HTTP_PORT` | `8081` | `8080` | 宿主机回环监听端口，映射到容器 8080。 |
-| `DSH_IMAGE` | `kjeung/deepseek-harness-plain:0.2.2-rc.1` | `deepseek-harness:plain` | 使用已构建镜像时设置，并删掉 compose 的 `build:` + `pull_policy:` 段。**不要指向 Caddy 版 `1panel/deepseek-harness:<版本>`。** |
-| `DSH_VERSION` | `0.2.2-rc.1` | `0.2.2-rc.1` | 构建参数，决定镜像内 dsh 版本。 |
-| `DSH_MARKET_VERSION` | `1.73.9` | `1.73.9` | 构建参数，决定镜像内置的 dshmarket 版本；独立于 DSH 版本升级，DSH 换 minor 时复核 peer 范围。 |
+| `DSH_IMAGE` | `kjeung/deepseek-harness-plain:0.3.0-rc.3` | `deepseek-harness:plain` | 使用已构建镜像时设置，并删掉 compose 的 `build:` + `pull_policy:` 段。**不要指向 Caddy 版 `1panel/deepseek-harness:<版本>`。** |
+| `DSH_VERSION` | `0.3.0-rc.3` | `0.3.0-rc.3` | 构建参数，决定镜像内 dsh 版本。 |
+| `DSH_MARKET_VERSION` | `1.88.4` | `1.88.4` | 构建参数，决定镜像内置的 dshmarket 版本；独立于 DSH 版本升级，DSH 换 minor 时复核 peer 范围。 |
 | `DSH_DATA_DIR` / `WORKSPACE_DIR` | `./data/dsh` / `./workspace` | 同左 | 持久化目录。 |
 
 ### 3.6 镜像内置 GitHub CLI（gh）
@@ -513,7 +514,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' \
 - **优雅退出**：SIGTERM → 转发进程立即停止接收新连接并断开 WebSocket，随后最多等 5 s 让普通响应/流收尾，然后退出 0；
   `stop_grace_period: 30s` 足够。长时间运行的 Agent 任务会被中断（重启前请确认没有关键任务）。
 - **升级（含 dsh 版本升级，务必看风险）**：只改小版本（同一 dsh）时 `docker compose build && docker compose up -d` 即可，升级前备份。
-  升级 **dsh 版本**不是改个数字：镜像构建期补丁用精确字符串匹配 DSH 的 `isAuthenticated()`、Web index 的 manifest link 与 HMR SSE 的 close handler，DSH 源码一变构建就会失败；
+  升级 **dsh 版本**不是改个数字：镜像构建期补丁用精确字符串匹配 DSH 的认证入口（0.2.x 的 `isAuthenticated()` / 0.3+ 的 authentication provider）、PDF worker、Web index 的 manifest link 与 HMR SSE（仅 0.2.x；0.3 起插件事件改走自带心跳的 WebSocket stream），DSH 源码一变构建就会失败；
   DSH 的 WebSocket 路径、`/api` 栅栏、gzip、300 MiB 上限也可能变化。完整清单见
   [SYNC-UPSTREAM.md §5](SYNC-UPSTREAM.md#5-dsh-版本升级最需要注意的一步)，要点：
   1. 同步上游并重新应用/修正 `patch-dsh-authenticated-settings.mjs` 与 `patch-dsh-manifest-sse.mjs` 的匹配字符串；
@@ -526,11 +527,11 @@ curl -fsS -o /dev/null -w '%{http_code}\n' \
 | 现象 | 原因与处理 |
 |---|---|
 | 页面白屏、`/api` 403 `forbidden` | `DSH_ACCESS_HOST` 与浏览器地址不一致（含端口差异）；或外部反代改写了 Host（用了 `$host` 丢端口）。 |
-| `401 unauthorized`、容器起不来、日志 `did not become ready` | 镜像补丁丢失或被去掉（`ONEPANEL_DSH_AUTH_PROXY`/`isAuthenticated` 补丁）。必须保留。 |
+| `401 unauthorized`、容器起不来、日志 `did not become ready` | 镜像补丁丢失或被去掉（`ONEPANEL_DSH_AUTH_PROXY` 补丁），或 0.3+ 下入口生成的 `ONEPANEL_DSH_PROXY_TOKEN` 没同时传给后端与转发进程。必须保留。 |
 | 点“登录 DeepSeek 账号”后标签页关闭、提示“登录失败” | 官方账号登录只支持 loopback HTTP（`localhost`/`127.0.0.1`/`[::1]` + 显式端口），当前是域名或局域网 IP 访问，Host 在发起登录前就拒绝。改用 API Key；必须用账号时按 3.7 的手动回传回调临时登录。 |
 | 宿主机 `curl http://127.0.0.1:8080/healthz` 返回 403 | 这是设计行为：`/healthz` 只允许回环来源，经 Docker 端口映射后来源不是回环。在容器内执行，或带 `X-DSH-Proxy-Secret`，或改用 `Host` 冒烟。 |
 | 502 | 两种来源：① 后端 dsh 未起/连接失败——容器 stderr 有 `upstream error`；② 客户端在响应前取消（刷新页面、关闭标签、`fetch` abort）——旧版代理会误记 502，现改为 499 且不写 stderr。只有同时看到 stderr 的 `upstream error` 才是真故障。 |
-| `499` 且约每 120–125 s 一次（`/plugins/events`） | 外部反代把空闲 SSE 当读超时切断。把该站点的 `proxy_read_timeout` 提到 3600s、`proxy_buffering off`；若前面还有 Cloudflare/LB，需允许 SSE 并依赖应用心跳。 |
+| `499` 且约每 120–125 s 一次（0.2.x 的 `/plugins/events` SSE） | 外部反代把空闲 SSE 当读超时切断。把该站点的 `proxy_read_timeout` 提到 3600s、`proxy_buffering off`；0.3 起插件事件改走 WebSocket stream（自带 ping/pong），旧 SSE 行仅适用于 0.2.x。 |
 | UI 能打开但永远不刷新、任务无输出 | 外部反代没有转发 WebSocket 升级（缺 `Upgrade`/`Connection` 头）。 |
 | 桌面面板空白或一直“正在连接” | 三种原因：① 反代没转发 `/desktop/websockify` 的 WebSocket 升级；② 反代加了 `buffering`/`compress`；③ 容器内 x11vnc 没起（`docker compose logs` 里有 `desktop-supervisor` 记录，细节在 `/tmp/dsh-desktop/*.log`）。 |
 | `/desktop/vnc.html` 返回 404 | `DSH_DESKTOP_ENABLED=0`，或运行的是不含桌面的旧镜像；确认 `docker compose exec -T deepseek-harness curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/desktop/vnc.html`。 |
@@ -538,7 +539,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' \
 | 桌面里中文显示成方块 | 镜像缺 `fonts-noto-cjk`：确认用的是本仓库构建的镜像，而不是上游其它镜像。 |
 | 面板 `403 forbidden` | 与其他路径一样：反代改写了 Host（白名单不匹配），或开了 `PROXY_SHARED_SECRET` 但反代没带 `X-DSH-Proxy-Secret`。 |
 | 面板打开即断、日志 `rejected a cross-origin WebSocket upgrade` | 桌面 WebSocket 的 Origin 栅栏拒绝：反代改写了 Host，或手工冒烟没带 `Origin`。浏览器正常访问不受影响。 |
-| 镜像构建失败：`unexpected browser proxy authentication source shape` / `unexpected PDF worker source shape` / `unexpected web manifest link source shape` / `unexpected HMR SSE close handler source shape` | dsh 版本变了，构建期补丁的精确字符串不再匹配。按 [SYNC-UPSTREAM.md §5](SYNC-UPSTREAM.md#5-dsh-版本升级最需要注意的一步) 更新 `patch-dsh-authenticated-settings.mjs` / `patch-dsh-manifest-sse.mjs`，再跑端到端验证。 |
+| 镜像构建失败：`unexpected browser proxy authentication source shape` / `unexpected PDF worker source shape` / `unexpected web manifest link source shape` / `unexpected HMR SSE close handler source shape` / `unexpected HMR transport source shape` | dsh 版本变了，构建期补丁的精确字符串不再匹配。按 [SYNC-UPSTREAM.md §5](SYNC-UPSTREAM.md#5-dsh-版本升级最需要注意的一步) 更新 `patch-dsh-authenticated-settings.mjs` / `patch-dsh-manifest-sse.mjs`，再跑端到端验证。 |
 | 流式输出变成一次性出现 | 外部反代或中间层缓冲了响应（`proxy_buffering off`、别加 gzip 中间件）。 |
 | 上传文件 413 | 外部反代 `client_max_body_size` 太小（需 ≥300 MiB）。 |
 | 请求返回 400 `Host must not end with a dot` | 上游反代发来了 FQDN 尾点 Host（`dsh.example.com.`）。DSH 会 403 这种 Host，所以这里提前 400；请让反代用 `$http_host`（不带结尾点）。 |
@@ -724,7 +725,7 @@ curl -i -N -H 'Host: dsh.example.com' -H 'Origin: https://dsh.example.com' \
 ### 10.7 社区插件市场（dsh-market）
 
 镜像内置第三方插件市场 [`dshmarket`](https://www.npmjs.com/package/dshmarket)（dsh-market，MIT），
-版本由构建参数 `DSH_MARKET_VERSION` 固定（默认 `1.73.9`）。它提供目录浏览/搜索、一键安装与更新、
+版本由构建参数 `DSH_MARKET_VERSION` 固定（默认 `1.88.4`）。它提供目录浏览/搜索、一键安装与更新、
 收藏、分组、主题等能力，入口在 DSH 的**插件**页（插件市场页签；也可在侧边栏加一行）。
 
 **交付方式：镜像内容 + overlay 绝对路径。** 构建期把 dshmarket 装进 DSH 安装目录

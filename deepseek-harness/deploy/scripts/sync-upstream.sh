@@ -108,7 +108,7 @@ if ((TESTS)); then
   node deepseek-harness/node-proxy.mjs --self-test
   bash deepseek-harness/docker-entrypoint.sh --self-test
   if [[ -d /usr/local/lib/node_modules/@deepseek-ai/dsh ]]; then
-    say "代理测试套件（14 个用例）"
+    say "代理测试套件（17 个用例）"
     DSH_PROXY_BIN="$ROOT/deepseek-harness/node-proxy.mjs" \
       node --test --test-name-pattern='proxy|healthz|SIGTERM' \
         deepseek-harness/test-runtime.mjs

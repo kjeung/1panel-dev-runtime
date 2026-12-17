@@ -201,6 +201,46 @@ test('proxy preserves Host and Origin, strips credentials, adds security headers
   assert.equal(JSON.parse(seen.body).method, 'settings/describe')
 })
 
+test('proxy presents the backend token and strips any client-supplied one', { timeout: 30000 }, async (t) => {
+  const backend = await startBackend((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end('{}')
+  })
+  const proxy = await startProxy(backend.port, { ONEPANEL_DSH_PROXY_TOKEN: 'backend-token' })
+  t.after(async () => { await proxy.stop(); await backend.close() })
+
+  const response = await request(proxy.port, {
+    path: '/api/settings/describe',
+    headers: { 'X-1Panel-Dsh-Token': 'forged' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(backend.requests.at(-1).headers['x-1panel-dsh-token'], 'backend-token')
+
+  await new Promise((resolve) => {
+    const socket = net.connect(proxy.port, '127.0.0.1', () => {
+      socket.write(
+        'GET /api/remote.mux HTTP/1.1\r\n' +
+        `Host: ${ALLOWED_HOST}\r\n` +
+        'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
+        'X-1Panel-Dsh-Token: forged\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+      )
+    })
+    let received = ''
+    socket.on('data', (chunk) => {
+      received += chunk
+      if (received.includes('\r\n\r\n')) {
+        socket.destroy()
+        resolve()
+      }
+    })
+    socket.on('error', resolve)
+    setTimeout(() => { socket.destroy(); resolve() }, 3000)
+  })
+  const upgrade = backend.requests.findLast((entry) => entry.upgrade === true)
+  assert.equal(upgrade?.headers['x-1panel-dsh-token'], 'backend-token')
+})
+
 test('proxy rejects an unknown Host before the request reaches the backend', { timeout: 30000 }, async (t) => {
   const backend = await startBackend((_request, response) => {
     response.writeHead(200)

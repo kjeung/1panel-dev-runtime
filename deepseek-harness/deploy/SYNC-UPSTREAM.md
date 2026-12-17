@@ -75,13 +75,13 @@ deepseek-harness/deploy/scripts/sync-upstream.sh --skip-tests
 | 文件 | 冲突原因 | 处理原则 |
 |---|---|---|
 | `deepseek-harness/Dockerfile` | 上游改 Caddy 阶段/版本、包列表；**上游的 `ENV DSH_HOME=/data/dsh`** | **删除**上游新增的 Caddy 相关行；保留本分支的 node-proxy COPY、8080、`/healthz`，以及 `dsh-market` 阶段与 COPY。**删除上游的 `DSH_HOME`/`XDG_*`/`npm_config_store_dir` ENV 行，并保留 `ENV HOME` 之外的现状（ADR 0003）** |
-| `deepseek-harness/docker-entrypoint.sh` | 上游改认证/证书逻辑；上游在 `gosu node env` 里注入 `DSH_HOME=/data/dsh` | 保留本分支：无用户名密码、无 CA、启动 node-proxy；保留 uid/gid、就绪等待、`--trusted-host`、`ONEPANEL_DSH_AUTH_PROXY`，以及数据卷属主修复与 dshmarket 链接。**删掉上游注入的 `DSH_HOME=`，只留 `HOME=`（ADR 0003）** |
+| `deepseek-harness/docker-entrypoint.sh` | 上游改认证/证书逻辑；上游在 `gosu node env` 里注入 `DSH_HOME=/data/dsh` | 保留本分支：无用户名密码、无 CA、启动 node-proxy；保留 uid/gid、就绪等待、`--trusted-host`、`ONEPANEL_DSH_AUTH_PROXY`，以及数据卷属主修复与 dshmarket 链接。**删掉上游注入的 `DSH_HOME=`，只留 `HOME=`（ADR 0003）**。上游 0.3 起生成 `ONEPANEL_DSH_PROXY_TOKEN` 并交给 Caddy；本分支改为入口生成同一随机令牌，同时传给 dsh 后端与 node-proxy（node-proxy 向上游注入 `X-1Panel-Dsh-Token` 并剥离客户端伪造头） |
 | `deepseek-harness/dsh` | 上游包装脚本写死 `HOME=/data/dsh/home DSH_HOME=/data/dsh` | 保留 `HOME` 注入，**删掉 `DSH_HOME`**（ADR 0003）；上游若重构该脚本，按同一原则改 |
 | `deepseek-harness/test-runtime.mjs` | 上游改 Caddy 测试 | 保留 PDF 用例 + 本分支代理用例 |
 | `deepseek-harness/web-market.cordis.patch.yml` | 上游没有这个文件 | fork 新增；保留 overlay 的 `dsh-market` 行与 `allowRestart: false` |
 | `deepseek-harness/test-market.mjs` | 上游没有这个文件 | fork 新增；构建期由 Dockerfile 调用 |
-| `deepseek-harness/patch-dsh-authenticated-settings.mjs` | 上游/DSH 改补丁字符串 | 见第 5 节 |
-| `deepseek-harness/patch-dsh-manifest-sse.mjs` | 上游/DSH 改 Web index 或 HMR SSE | 见第 5 节 |
+| `deepseek-harness/patch-dsh-authenticated-settings.mjs` | 上游/DSH 改补丁字符串 | 见第 5 节；0.2.x 走 `isAuthenticated()` 分支，0.3+ 走 authentication provider + `ONEPANEL_DSH_PROXY_TOKEN` 分支，两分支都需保留 |
+| `deepseek-harness/patch-dsh-manifest-sse.mjs` | 上游/DSH 改 Web index 或 HMR SSE | 见第 5 节；manifest link 必改，HMR 旧 SSE close handler 存在时才补心跳，0.3+ 的新 WebSocket stream 直接跳过 |
 | `.github/workflows/deepseek-harness-release.yml` | 上游改 tag/输入 | 保留：独立镜像仓库名、`:<dshVersion>` + `:plain` 别名、context |
 | `deepseek-harness/deploy/**` | 上游没有这个目录 | 一般不会冲突 |
 
@@ -91,11 +91,12 @@ deepseek-harness/deploy/scripts/sync-upstream.sh --skip-tests
 
 上游 workflow 的 `dshVersion` 默认值变化时，脚本与同步 workflow 都会打印警告。升级前：
 
-1. **补丁可能失效**：`patch-dsh-authenticated-settings.mjs` 用精确字符串匹配修改 `isAuthenticated()` 和 PDF worker，
-   `patch-dsh-manifest-sse.mjs` 用精确字符串匹配修改 Web index 的 manifest link 与 HMR SSE 的 close handler；
+1. **补丁可能失效**：`patch-dsh-authenticated-settings.mjs` 用精确字符串匹配修改 0.2.x 的 `isAuthenticated()` 或 0.3+ 的 authentication provider（`connectionCtx.inject(["webServer"]` 钩子）以及 PDF worker，
+   `patch-dsh-manifest-sse.mjs` 用精确字符串匹配修改 Web index 的 manifest link 与旧 HMR SSE 的 close handler（0.3+ 已改为 WebSocket stream，仅当旧 handler 不在且新插件标记存在时跳过）；
    DSH 源码形状一变，镜像构建期（`Dockerfile` 里执行这两个脚本）会直接失败——这是 fail-fast。
    需要在 `deepseek-harness/` 里更新对应匹配字符串。
-2. **行为可能变化**：DSH 的 WebSocket 路径、`/api` 栅栏、gzip、300 MiB 上限都依赖 DSH 实现，
+2. **行为可能变化**：DSH 的 WebSocket 路径、`/api` 栅栏、gzip、300 MiB 上限都依赖 DSH 实现。
+   0.3 起页面/RPC/WebSocket 升级改由 authentication provider 认证：入口必须把同一 `ONEPANEL_DSH_PROXY_TOKEN` 同时传给 dsh 与 node-proxy，否则除回环 `GET /` 外全部 401；
    升级后必须重跑端到端（见下）再发布。
 3. 更新默认版本：`deepseek-harness/deploy/docker-compose.yml` 的 `DSH_VERSION`、`deploy/.env.example`、
    `.github/workflows/deepseek-harness-release.yml` 的 `dshVersion` 默认值，保持三者一致。
@@ -129,14 +130,22 @@ deepseek-harness/deploy/scripts/sync-upstream.sh --skip-tests
 端到端回归（本机有 dsh 时）：
 
 ```bash
-# 终端 1：真实 dsh（用 deepseek-harness/deploy/prototype 的加载钩子复刻镜像补丁）
-DSH_HOME=$PWD/.e2e/dsh HOME=$PWD/.e2e/dsh/home ONEPANEL_DSH_AUTH_PROXY=1 \
-  node --expose-internals --import ./deepseek-harness/deploy/prototype/register.mjs \
-  /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js web --no-open \
+# 0) 复制本机 dsh 到临时目录并打上镜像的构建期补丁（不要改全局安装）
+export DSH_E2E=/tmp/dsh-e2e
+rm -rf "$DSH_E2E" && cp -a /usr/local/lib/node_modules/@deepseek-ai/dsh "$DSH_E2E"
+# /tmp/dsh-browser-compat 需先安装 core-js@3.51.0 + esbuild@0.28.2
+GODEBUG=asyncpreemptoff=1 node deepseek-harness/patch-dsh-authenticated-settings.mjs "$DSH_E2E" /tmp/dsh-browser-compat
+node deepseek-harness/patch-dsh-manifest-sse.mjs "$DSH_E2E"
+
+# 终端 1：真实 dsh（与 entrypoint 一致：后端和代理共用同一个随机令牌）
+export ONEPANEL_DSH_PROXY_TOKEN=e2e-token
+HOME=$PWD/.e2e/dsh/home ONEPANEL_DSH_AUTH_PROXY=1 ONEPANEL_DSH_PROXY_TOKEN=$ONEPANEL_DSH_PROXY_TOKEN \
+  node --expose-internals "$DSH_E2E/lib/bin.js" web --no-open \
   --host 127.0.0.1 --port 4599 --trusted-host 127.0.0.1:4599 example.test
-# 终端 2：代理
+# 终端 2：代理（必须携带同一个令牌，否则上游 401）
 PROXY_LISTEN_HOST=127.0.0.1 PROXY_LISTEN_PORT=8096 PROXY_BACKEND_PORT=4599 \
-  PROXY_ALLOWED_HOSTS=example.test node deepseek-harness/node-proxy.mjs
+  PROXY_ALLOWED_HOSTS=example.test ONEPANEL_DSH_PROXY_TOKEN=$ONEPANEL_DSH_PROXY_TOKEN \
+  node deepseek-harness/node-proxy.mjs
 # 终端 3：验证
 curl -fsS -H 'Host: example.test' http://127.0.0.1:8096/healthz
 curl -fsS -X POST -H 'Content-Type: application/json' -H 'Host: example.test' \

@@ -116,6 +116,11 @@ fi
 
 unset DSH_ACCESS_HOST
 
+# Shared secret between the plain-HTTP proxy and the DSH backend. DSH 0.3+
+# authenticates every API/page request through an auth provider; the proxy adds
+# this header, so the loopback backend rejects callers that did not come through
+# the proxy.
+proxy_token="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
 install -d -m 0750 -o node -g node /workspace
 prepare_dsh_volume /data/dsh
 # The profile and the desktop/package caches are written by DSH and the market
@@ -177,6 +182,7 @@ gosu node env \
   HOME="$home_root" \
   DSH_TELEMETRY_DISABLED=1 \
   ONEPANEL_DSH_AUTH_PROXY=1 \
+  ONEPANEL_DSH_PROXY_TOKEN="$proxy_token" \
   node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
     "${dsh_args[@]}" &
 dsh_pid=$!
@@ -220,6 +226,7 @@ gosu node env \
   PROXY_LISTEN_HOST=0.0.0.0 \
   PROXY_LISTEN_PORT=8080 \
   PROXY_ALLOWED_HOSTS="$access_host" \
+  ONEPANEL_DSH_PROXY_TOKEN="$proxy_token" \
   node /usr/local/bin/dsh-node-proxy &
 proxy_pid=$!
 pids+=("$proxy_pid")

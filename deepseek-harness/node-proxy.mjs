@@ -33,6 +33,7 @@ const HOP_BY_HOP = new Set([
 const STRIPPED_REQUEST_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
+  'x-1panel-dsh-token',
   'x-dsh-proxy-secret',
   'forwarded',
   'x-forwarded-for',
@@ -80,6 +81,10 @@ const listenPort = envInt('PROXY_LISTEN_PORT', 8080)
 const backendHost = process.env.PROXY_BACKEND_HOST ?? '127.0.0.1'
 const backendPort = envInt('PROXY_BACKEND_PORT', 3080)
 const sharedSecret = process.env.PROXY_SHARED_SECRET ?? ''
+// DSH 0.3+ authenticates every request through a registered provider. The
+// entrypoint hands the proxy and backend one random token; the proxy presents
+// it upstream so a client can never forge it (the header is stripped above).
+const backendToken = process.env.ONEPANEL_DSH_PROXY_TOKEN ?? ''
 const accessLog = process.env.PROXY_ACCESS_LOG !== '0'
 const upstreamHeaderTimeoutMs = 120_000
 
@@ -139,6 +144,7 @@ function requestHeaders(request) {
     if (drop.has(lower) || STRIPPED_REQUEST_HEADERS.has(lower)) continue
     headers[name] = value
   }
+  if (backendToken !== '') headers['x-1panel-dsh-token'] = backendToken
   return headers
 }
 
@@ -403,6 +409,7 @@ server.on('upgrade', (request, socket, head) => {
     if (drop.has(name.toLowerCase())) continue
     lines.push(`${name}: ${request.rawHeaders[index + 1]}`)
   }
+  if (backendToken !== '') lines.push(`X-1Panel-Dsh-Token: ${backendToken}`)
   const upstream = net.connect(backendPort, backendHost, () => {
     upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
     if (head?.length) upstream.write(head)

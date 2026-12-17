@@ -60,6 +60,7 @@ RUN groupadd --gid 10001 comfyui && \
       /data/input \
       /data/models \
       /data/output \
+      /data/previews \
       /data/python \
       /data/temp \
       /data/user \
@@ -76,8 +77,8 @@ RUN python -m pip install --no-cache-dir \
     test "$(python -c 'import torchvision; print(torchvision.__version__)')" = "${TORCHVISION_VERSION}" && \
     test "$(python -c 'import torchaudio; print(torchaudio.__version__)')" = "${TORCHAUDIO_VERSION}"
 
-ARG COMFYUI_VERSION=0.33.1
-ARG COMFYUI_REVISION=72865f4f27eaf5396f8f36370e0a2be3a9a090ee
+ARG COMFYUI_VERSION=0.48.0
+ARG COMFYUI_REVISION=96489a738aa2b10cf8505d63348543d5d9e0595a
 
 RUN set -eux; \
     curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
@@ -105,6 +106,7 @@ RUN python -m pip install --no-cache-dir \
       --quick-test-for-ci \
       --cpu \
       --disable-all-custom-nodes \
+      --enable-assets \
       --database-url sqlite:///:memory: \
       --base-directory /tmp/comfyui-quick-test && \
     rm -rf /tmp/comfyui-quick-test

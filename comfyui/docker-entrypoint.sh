@@ -17,6 +17,7 @@ readonly -a COMFYUI_DATA_DIRS=(
   "${COMFYUI_DATA}/input"
   "${COMFYUI_DATA}/models"
   "${COMFYUI_DATA}/output"
+  "${COMFYUI_DATA}/previews"
   "${COMFYUI_DATA}/python"
   "${COMFYUI_DATA}/temp"
   "${COMFYUI_DATA}/user"
@@ -26,6 +27,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
   test -f "${COMFYUI_ROOT}/main.py"
   test -f "${COMFYUI_ROOT}/pyproject.toml"
   test -d "${COMFYUI_DATA}/models"
+  test -d "${COMFYUI_DATA}/previews"
   test -d "${COMFYUI_DATA}/user"
   /usr/bin/id comfyui >/dev/null
   write_test="${COMFYUI_DATA}/.entrypoint-write-test"

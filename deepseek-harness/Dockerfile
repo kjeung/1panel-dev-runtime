@@ -2,10 +2,10 @@
 # drift apart (for example installing Browser Use for an older DSH than the
 # image actually runs). Each stage re-declares the ARG without a value and
 # inherits this one; `--build-arg DSH_VERSION=...` still overrides all of them.
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.3.0-rc.3
 # The community plugin market is not a DSH dependency and its peer range tracks
 # the DSH minor line; bump it together with DSH_VERSION (see SYNC-UPSTREAM.md §5).
-ARG DSH_MARKET_VERSION=1.73.9
+ARG DSH_MARKET_VERSION=1.88.4
 
 FROM node:24-bookworm-slim AS dsh-builder
 
@@ -23,9 +23,10 @@ RUN apt-get update && \
 COPY deepseek-harness/patch-dsh-authenticated-settings.mjs /tmp/patch-dsh-authenticated-settings.mjs
 COPY deepseek-harness/patch-dsh-manifest-sse.mjs /tmp/patch-dsh-manifest-sse.mjs
 
+# Avoid esbuild crashes under CPU emulation during cross-platform builds.
 RUN npm install --prefix /tmp/dsh-browser-compat --no-audit --no-fund \
       core-js@3.51.0 esbuild@0.28.2 && \
-    node /tmp/patch-dsh-authenticated-settings.mjs && \
+    GODEBUG=asyncpreemptoff=1 node /tmp/patch-dsh-authenticated-settings.mjs && \
     node /tmp/patch-dsh-manifest-sse.mjs
 
 # Official Browser Use plus its Playwright MCP provider, at exactly the DSH
@@ -118,7 +119,7 @@ ARG DSH_VERSION
 ARG DSH_MARKET_VERSION
 ARG NOVNC_VERSION=1.6.0
 
-LABEL org.opencontainers.image.source="https://github.com/1Panel-dev/runtime" \
+LABEL org.opencontainers.image.source="https://github.com/1Panel-dev/containers" \
       org.opencontainers.image.url="https://github.com/deepseek-ai/deepseek-harness" \
       org.opencontainers.image.title="1Panel DeepSeek Harness" \
       org.opencontainers.image.description="DeepSeek Harness image maintained by 1Panel with a same-origin Chromium/noVNC desktop and the dsh-market plugin market, meant to run behind an authenticated TLS reverse proxy" \

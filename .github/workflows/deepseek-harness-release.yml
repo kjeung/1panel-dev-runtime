@@ -11,11 +11,11 @@ on:
     inputs:
       dshVersion:
         description: "@deepseek-ai/dsh npm version"
-        default: "0.2.2-rc.1"
+        default: "0.3.0-rc.3"
         required: true
       dshMarketVersion:
         description: "dshmarket npm version (community plugin market, independent of DSH)"
-        default: "1.73.9"
+        default: "1.88.4"
         required: true
       platforms:
         description: "Platforms"
@@ -76,6 +76,7 @@ jobs:
           context: .
           file: deepseek-harness/Dockerfile
           platforms: ${{ inputs.platforms }}
+          pull: true
           push: true
           build-args: |
             DSH_VERSION=${{ inputs.dshVersion }}

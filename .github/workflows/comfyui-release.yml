@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       comfyuiVersion:
-        description: "ComfyUI stable release (latest, v0.33.1, or 0.33.1)"
+        description: "ComfyUI stable release (latest, v0.48.0, or 0.48.0)"
         default: "latest"
         required: true
         type: string
