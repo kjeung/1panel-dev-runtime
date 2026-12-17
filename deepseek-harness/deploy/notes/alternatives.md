@@ -207,7 +207,7 @@ if (process.env.ONEPANEL_DSH_AUTH_PROXY === "1") return true;
 | `test-runtime.mjs` | 第 54-130 行（77 行）是 Caddy 专属测试（`caddy hash-password`、https、basic_auth 401、settings 改写、403、空 200）。A 下 Caddy 不存在，必须整段重写为 Node 代理测试 + 至少一个 WebSocket 升级测试 | 77 行 → 约 120–200 行（估计） |
 | `dsh` wrapper | **不变**（11 行，只负责 `gosu node` + `DSH_HOME/HOME`） | 0 |
 | `patch-dsh-authenticated-settings.mjs` | **不变（必须保留 auth 补丁 + PDF 兼容补丁）** | 0 |
-| `docker-compose.yml` / `.env.example` / `README.md` | 预期要改（不属本任务写入范围）：`DSH_AUTH_USERNAME/PASSWORD` 不再需要、`CADDY_DATA_DIR` 不再需要、端口注释改为明文 HTTP、外部反代回源 scheme 改 http | 见各自负责人 |
+| `compose.yml` / `.env.example` / `README.md` | 预期要改（不属本任务写入范围）：`DSH_AUTH_USERNAME/PASSWORD` 不再需要、`CADDY_DATA_DIR` 不再需要、端口注释改为明文 HTTP、外部反代回源 scheme 改 http | 见各自负责人 |
 
 ### 3.2 丢失的功能（相对当前镜像）
 
@@ -277,7 +277,7 @@ A 的优点只有：去掉 Caddy 二进制（体积/CVE 扫描）和去掉一个
 | `test-runtime.mjs` | 第 54-130 行（77 行）Caddy 测试需改写：请求从 `https` 改 `http`、删 basic_auth 的 401 断言、Origin 仍用 `https://...`（因为 Caddy `@unsafe_api` 表达式按外部 TLS 的 Origin 写成 `https://`+hostport）、保留 settings 改写/403/空 200 断言。注意 `caddy hash-password` 不再需要 | 77 行改约 60–80 行（估计） |
 | `dsh` wrapper | 不变 | 0 |
 | `patch-dsh-authenticated-settings.mjs` | **不变（必须保留 auth 补丁）** | 0 |
-| `docker-compose.yml` / `.env.example` / `README.md` | 预期要改（不由本任务写）：`DSH_AUTH_USERNAME/PASSWORD` 不再必填；`CADDY_DATA_DIR` 可保留（无害）或删；`HTTPS_PORT` 注释从「HTTPS」改「明文 HTTP」；外部反代回源从 `https` 改 `http` | 见各自负责人 |
+| `compose.yml` / `.env.example` / `README.md` | 预期要改（不由本任务写）：`DSH_AUTH_USERNAME/PASSWORD` 不再必填；`CADDY_DATA_DIR` 可保留（无害）或删；`HTTPS_PORT` 注释从「HTTPS」改「明文 HTTP」；外部反代回源从 `https` 改 `http` | 见各自负责人 |
 
 **一个无需重建镜像的过渡做法（值得知道）**：由于 entrypoint 只从 `/etc/caddy/Caddyfile` 读配置，可把改好的 Caddyfile 用 volume 挂到 `/etc/caddy/Caddyfile`，同时在 `.env` 里保留合法的 `DSH_AUTH_USERNAME/PASSWORD`（只为通过 entrypoint 校验），Caddy 会忽略 `basic_auth` 相关环境。这样 **不改镜像也能先验证 B**；但长期仍建议把改动落回仓库并重建镜像，否则 entrypoint 的密码哈希是白做的、且文档与实际不一致。
 
@@ -340,7 +340,7 @@ A 的优点只有：去掉 Caddy 二进制（体积/CVE 扫描）和去掉一个
 | 新增 `proxy` | **无** | 0 |
 | `dsh` wrapper | **不变**（容器内 CLI 仍可用；`docker exec … dsh` 行为不变） | 0 |
 | `patch-dsh-authenticated-settings.mjs` | **不变（必须保留 auth 补丁）** | 0 |
-| `docker-compose.yml` / `.env.example` / `README.md` | 预期要改（不由本任务写）：端口映射仍可 `8443:8443`（Docker DNAT 到容器 IP），但建议 `127.0.0.1:${HTTPS_PORT}:8443`；若 entrypoint 用 `hostname -I` 发现 IP，compose 默认网络即可（不必静态 IP），但外部反代若直连容器 IP 则必须用「服务名/容器名」或静态 `ipv4_address`；三个认证 env 不再有意义 | 见各自负责人 |
+| `compose.yml` / `.env.example` / `README.md` | 预期要改（不由本任务写）：端口映射仍可 `8443:8443`（Docker DNAT 到容器 IP），但建议 `127.0.0.1:${HTTPS_PORT}:8443`；若 entrypoint 用 `hostname -I` 发现 IP，compose 默认网络即可（不必静态 IP），但外部反代若直连容器 IP 则必须用「服务名/容器名」或静态 `ipv4_address`；三个认证 env 不再有意义 | 见各自负责人 |
 
 ### 5.2 可行性结论（实测）
 

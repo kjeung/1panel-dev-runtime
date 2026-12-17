@@ -3,12 +3,9 @@
 .env.local
 .env.*.local
 
-# Compose 本地覆盖文件（Compose 会自动加载 docker-compose.override.yml）
+# Compose 本地覆盖文件（Compose 会自动加载 compose.override.yml）
 compose.local.yml
 compose.local.yaml
-docker-compose.local.yml
-docker-compose.local.yaml
-docker-compose.override.yml
 compose.override.yml
 
 # 其它本地覆盖（含 traefik/dynamic.local.yml 等）

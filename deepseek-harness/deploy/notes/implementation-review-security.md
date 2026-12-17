@@ -49,7 +49,7 @@
    结论：**代理把 Host/Origin/`Sec-Fetch-*` 原样透传是正确设计**；不要照抄 Caddy 的 settings Host 改写。代理侧也实测原样转发这些头（`adv-http` T8.3、`final-checks` C）。
 2. **代理的 Host 白名单挡住了“回环 Host”这条捷径**：`127.0.0.1:3080` 会被 DSH 栅栏接受，但代理只允许 `PROXY_ALLOWED_HOSTS`（由 `DSH_ACCESS_HOST` 派生），规范化后不含回环 → 403（实测 T1.4/T1.11 等）。除非运维把 `DSH_ACCESS_HOST` 设成 `127.0.0.1`（见 P2-14）。
 3. **谁能连到 8080，谁就是 owner**：不需要 cookie、不需要 token、不需要 Origin（非浏览器客户端可以不发），只要 Host 对。能“连到 8080”的范围包括：
-   - `docker-compose.yml` 只发布 `127.0.0.1:8080`（compose:55-58），所以**宿主机上的任意本地进程/用户**可以直接成为 owner；
+   - `compose.yml` 只发布 `127.0.0.1:8080`（compose:55-58），所以**宿主机上的任意本地进程/用户**可以直接成为 owner；
    - 容器内是 `0.0.0.0:8080`（entrypoint:88），**同一 Docker 网络里的其他容器**可以直连并绕过外部反代；compose 未声明专用 `internal` 网络；
    - 若有人把发布地址改成 `0.0.0.0`/`8080:8080`，等于把 owner 权限公开到网络。
 4. **Caddy 的 basic_auth 是唯一被删掉的认证**；`ONEPANEL_DSH_AUTH_PROXY=1` + `isAuthenticated` 补丁必须保留（否则 `GET /` 与 `/api` 全 401，入口脚本就绪探测与健康检查都会失败）——入口脚本与 Dockerfile 都已保留，未发现回退。
@@ -64,7 +64,7 @@
 
 | 编号 | 位置 | 问题 | 影响 | 复现/证据 |
 |---|---|---|---|---|
-| **P0-1**（前提条件，非缺陷） | `node-proxy.mjs:8-11,61`；`docker-compose.yml:55-58`；`docker-entrypoint.sh:86-93` | 设计上容器内无任何认证，8080 可达即 owner 全权；Host 白名单只是卫生措施（域名公开），“共享密钥”可选且 `/healthz` 绕过 | 端口若发布到 0.0.0.0 或容器与其它容器共享网络 → 未经认证的完全接管（改设置、读/写凭据、执行 Agent/命令） | 实测：代理对 `Host: <DSH_ACCESS_HOST>` 放行并原样转发；真实 DSH 栅栏对该 Host 返回 401（=栅栏已通过，仅差打补丁），即打补丁后为 owner 全权。缓解：保持 `127.0.0.1` 发布 / 专用 `internal` 网络；必要时启用 `PROXY_SHARED_SECRET` |
+| **P0-1**（前提条件，非缺陷） | `node-proxy.mjs:8-11,61`；`compose.yml:55-58`；`docker-entrypoint.sh:86-93` | 设计上容器内无任何认证，8080 可达即 owner 全权；Host 白名单只是卫生措施（域名公开），“共享密钥”可选且 `/healthz` 绕过 | 端口若发布到 0.0.0.0 或容器与其它容器共享网络 → 未经认证的完全接管（改设置、读/写凭据、执行 Agent/命令） | 实测：代理对 `Host: <DSH_ACCESS_HOST>` 放行并原样转发；真实 DSH 栅栏对该 Host 返回 401（=栅栏已通过，仅差打补丁），即打补丁后为 owner 全权。缓解：保持 `127.0.0.1` 发布 / 专用 `internal` 网络；必要时启用 `PROXY_SHARED_SECRET` |
 
 ### P1
 
@@ -90,8 +90,8 @@
 | **P2-12** | `node-proxy.mjs:220-228`（对比注释 `186-187`） | 注释声称“客户端走开记 499”；实测：响应中途断开记 499（正确），但**上传中途断开被记成 502**（clientGone 只在 headers 已发分支生效） | 日志误判客户端中止为后端 502，影响排障/告警 | **实测** `log-abort2.mjs`：上传中断日志 `["/upload",502]`；`log-abort.mjs`：流中断 `["/stream",499]` |
 | **P2-13** | `node-proxy.mjs:247-279` | WebSocket 升级完全不写访问日志（无 `logLine`），`trackedSockets` 之外也没有连接数指标 | WS（DSH 远程流/终端）不可见，排障只能靠 DSH 侧日志；Caddy 时代同样没日志，属可观测性缺口 | **实测** H4.3：升级请求不出现在 JSON 日志中 |
 | **P2-14** | `docker-entrypoint.sh:4-12,32-39` | `is_access_host` 接受 `0.0.0.0`、`255.255.255.255`、`127.0.0.1`（实测）。`0.0.0.0` 会被当作 `--trusted-host` 与代理白名单，但浏览器不会发这种 Host → 白屏；`127.0.0.1` 则把回环 Host 纳入白名单，代理那道额外栅栏失效 | 运维把 `DSH_ACCESS_HOST` 误填为监听地址是最常见的部署事故；后者会削弱本可多加的一层 | **实测**（提取函数直接调用）：`0.0.0.0/127.0.0.1/255.255.255.255 → accept` |
-| **P2-15** | `docker-entrypoint.sh:68-84`；`Dockerfile:75-78`；`docker-compose.yml:68-73` | 就绪轮询最坏 `60 × (curl --max-time 2 + sleep 1) ≈ 180s`，而 healthcheck `start_period=120s` | DSH 冷启动极慢（端口已 listen 但不回 `/`）时容器可能先被判 unhealthy（不会重启，但 `depends_on: service_healthy` / 编排器会受影响） | **分析**（未实测最坏路径；正常“连接拒绝”路径约 60s，与文档一致） |
-| **P2-16** | `docker-compose.yml:69` vs `docker-entrypoint.sh:70`、`Dockerfile:78` | entrypoint 与 Dockerfile 的 curl 都加了 `--noproxy '*'`，**compose 的 healthcheck 没加**；而 compose 支持并转发 `HTTP_PROXY/HTTPS_PROXY`（README:3.4）。实测 curl 对 `127.0.0.1` 会走 `http_proxy`，只有 `--noproxy '*'` 才直连 | 启用出站代理的部署里，compose 健康检查会失败 → 容器一直 unhealthy（镜像内 HEALTHCHECK 被 compose 覆盖） | **实测 curl 语义**：`http_proxy=http://127.0.0.1:9 curl http://127.0.0.1:7399` → 000；加 `--noproxy '*'` → 200 |
+| **P2-15** | `docker-entrypoint.sh:68-84`；`Dockerfile:75-78`；`compose.yml:68-73` | 就绪轮询最坏 `60 × (curl --max-time 2 + sleep 1) ≈ 180s`，而 healthcheck `start_period=120s` | DSH 冷启动极慢（端口已 listen 但不回 `/`）时容器可能先被判 unhealthy（不会重启，但 `depends_on: service_healthy` / 编排器会受影响） | **分析**（未实测最坏路径；正常“连接拒绝”路径约 60s，与文档一致） |
+| **P2-16** | `compose.yml:69` vs `docker-entrypoint.sh:70`、`Dockerfile:78` | entrypoint 与 Dockerfile 的 curl 都加了 `--noproxy '*'`，**compose 的 healthcheck 没加**；而 compose 支持并转发 `HTTP_PROXY/HTTPS_PROXY`（README:3.4）。实测 curl 对 `127.0.0.1` 会走 `http_proxy`，只有 `--noproxy '*'` 才直连 | 启用出站代理的部署里，compose 健康检查会失败 → 容器一直 unhealthy（镜像内 HEALTHCHECK 被 compose 覆盖） | **实测 curl 语义**：`http_proxy=http://127.0.0.1:9 curl http://127.0.0.1:7399` → 000；加 `--noproxy '*'` → 200 |
 | **P2-17** | `node-proxy.mjs:295-304`；`README.md:172` | SIGTERM 立即销毁 WS socket（无 close 帧，11ms 退出，实测）；活动 SSE/普通流不主动关闭，要等 5s 强制 `process.exit(0)` 才断（实测 5010ms）。README 表述为“关闭 WebSocket/SSE”，实际是 5s 后硬切 | 长流在重启时被突然切断；优雅退出的语义与文档有偏差（`stop_grace_period: 30s` 用不上） | **实测** E7.1（5010ms）、T8.13（WS 11ms） |
 | **P2-18** | `test-runtime.mjs` | 覆盖缺口：没有 `/healthz` 卡死用例（即 P1-1）、重复 Host、`Connection` 点名头、半关闭、XFF 伪造、SSE、300MiB 上限；`freePort()`（62-69）先占后放仍有端口竞争；`startProxy` 靠轮询输出（129-134）在慢 CI 上可能 5s 超时；安全头/`Server` 头断言只对 mock 成立 | 现有 12 个代理测试质量不错（Host 规范化、WS 密钥、SIGTERM+WS 都是后补的好用例），但以上缺口正是本次发现 P1/P2 的地方，说明“测试全绿”不足以代表端到端可用 | 已读 + 复跑（§5） |
 

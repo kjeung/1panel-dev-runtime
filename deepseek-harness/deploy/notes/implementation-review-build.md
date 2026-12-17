@@ -15,7 +15,7 @@
 | `runtime/deepseek-harness/test-runtime.mjs` | `0d924771…` | 352 行 |
 | `runtime/deepseek-harness/patch-dsh-authenticated-settings.mjs` | `50d6c2ae…` | 仅注释改动 |
 | `runtime/deepseek-harness/node-proxy.mjs` | `7df102a9…` | **并发修改中**，321 行；本报告引用其行号时标注「评审时修订」 |
-| `docker-compose.yml` / `.env.example` / `README.md` | 见正文行号 | 05:25 后未变 |
+| `compose.yml` / `.env.example` / `README.md` | 见正文行号 | 05:25 后未变 |
 
 另外：`runtime/.github/workflows/deepseek-harness-release.yml` **不在工作树里**（该克隆是 sparse-checkout，只检出 `deepseek-harness/`），本报告按 `git show HEAD:.github/...` 读取；`git status` 显示它**未被本次改动修改**，这正是 P0 的根据。
 
@@ -38,9 +38,9 @@
 | 级别 | # | 位置（file:line） | 问题 | 影响 |
 |---|---|---|---|---|
 | **P0** | B-1 | `runtime/.github/workflows/deepseek-harness-release.yml:22,52-53,57-68`（HEAD；工作树未检出、无 diff）；`runtime/README.md:21`、`runtime/README_zh.md:21` | 发布流水线仍把镜像打成 `1panel/deepseek-harness:<dshVersion>`，第二段还默认 `pushLatest=true` 覆盖 `:latest`。仓库 README 却已改成"明文 HTTP 反代"描述 | 现有 HTTPS+Caddy 镜像被同名 tag 静默替换；升级用户拿到无认证、无 TLS、端口从 8443 变 8080 的镜像；`:latest` 语义被破坏；无 tag 可区分两种行为，回滚/排障困难。**安全回归 + breaking change** |
-| **P1** | B-2 | `docker-compose.yml:34` vs `docker-entrypoint.sh:30,37`；`README.md:82,195` | compose 用 `${DSH_ACCESS_HOST:?…}` 强制必填；入口脚本虽兼容 `HTTPS_ACCESS_HOST` 回退，但 compose 的插值阶段就会失败。README 却写"旧名兼容"且"会提示改用" | 旧部署仅替换 compose/镜像时 `docker compose up` 直接报插值错误；`HTTPS_ACCESS_HOST` 兼容性在官方 compose 路径上不可达，文档承诺不成立 |
-| **P1** | B-3 | `docker-compose.yml:35-38`；`.env.example:34-39,42-44`；`README.md:96-99` | `PROXY_SHARED_SECRET`、`PROXY_ACCESS_LOG` 在 compose 的 `environment:` 中被注释掉（compose 只转发显式列出的变量）；"还需到 compose 取消注释"的提示只写在 `.env.example:42-44` 的**应用层变量**段落，没覆盖这两个安全/日志变量 | 用户按 `.env.example` 在 `.env` 里设置共享密钥，实际容器内 `PROXY_SHARED_SECRET` 为空 → 共享密钥"看起来开启、实际关闭"，纵深防御静默失效；访问日志同理 |
-| **P1** | B-4 | `docker-compose.yml:20-25`；`README.md:118`；`.env.example:20-21` | `image:` 与 `build:` 同时存在且未设 `pull_policy`。按 Compose 规范，此时 **先 pull，pull 不到才 build**（[官方文档](https://docs.docker.com/reference/compose-file/build/#using-build-and-image)）。`DSH_IMAGE` 若指向已存在的镜像（最容易踩的是旧 `1panel/deepseek-harness:<version>` HTTPS 镜像），compose 会直接运行被拉取的旧镜像，而不构建 `./runtime` 源码；反之默认 `deepseek-harness:plain`（无 registry）会先 pull 失败再构建。且 `DSH_VERSION` 只是 build arg，**不进入 tag**，不同 dsh 版本互相覆盖同一 tag | 迁移时"以为在用新明文镜像，实际在跑旧 HTTPS 镜像"：8443 监听、入口要求 `HTTPS_ACCESS_HOST/DSH_AUTH_*`、healthcheck 打 8080 必然失败 → 重启循环；版本不可追溯、无法回滚 |
+| **P1** | B-2 | `compose.yml:34` vs `docker-entrypoint.sh:30,37`；`README.md:82,195` | compose 用 `${DSH_ACCESS_HOST:?…}` 强制必填；入口脚本虽兼容 `HTTPS_ACCESS_HOST` 回退，但 compose 的插值阶段就会失败。README 却写"旧名兼容"且"会提示改用" | 旧部署仅替换 compose/镜像时 `docker compose up` 直接报插值错误；`HTTPS_ACCESS_HOST` 兼容性在官方 compose 路径上不可达，文档承诺不成立 |
+| **P1** | B-3 | `compose.yml:35-38`；`.env.example:34-39,42-44`；`README.md:96-99` | `PROXY_SHARED_SECRET`、`PROXY_ACCESS_LOG` 在 compose 的 `environment:` 中被注释掉（compose 只转发显式列出的变量）；"还需到 compose 取消注释"的提示只写在 `.env.example:42-44` 的**应用层变量**段落，没覆盖这两个安全/日志变量 | 用户按 `.env.example` 在 `.env` 里设置共享密钥，实际容器内 `PROXY_SHARED_SECRET` 为空 → 共享密钥"看起来开启、实际关闭"，纵深防御静默失效；访问日志同理 |
+| **P1** | B-4 | `compose.yml:20-25`；`README.md:118`；`.env.example:20-21` | `image:` 与 `build:` 同时存在且未设 `pull_policy`。按 Compose 规范，此时 **先 pull，pull 不到才 build**（[官方文档](https://docs.docker.com/reference/compose-file/build/#using-build-and-image)）。`DSH_IMAGE` 若指向已存在的镜像（最容易踩的是旧 `1panel/deepseek-harness:<version>` HTTPS 镜像），compose 会直接运行被拉取的旧镜像，而不构建 `./runtime` 源码；反之默认 `deepseek-harness:plain`（无 registry）会先 pull 失败再构建。且 `DSH_VERSION` 只是 build arg，**不进入 tag**，不同 dsh 版本互相覆盖同一 tag | 迁移时"以为在用新明文镜像，实际在跑旧 HTTPS 镜像"：8443 监听、入口要求 `HTTPS_ACCESS_HOST/DSH_AUTH_*`、healthcheck 打 8080 必然失败 → 重启循环；版本不可追溯、无法回滚 |
 | P2 | B-5 | `Dockerfile:72-73`；`docker-entrypoint.sh:65-80` | 镜像自带 HEALTHCHECK 的 `start_period=30s`，小于入口脚本等待 DSH 就绪的上限 60s。compose 覆盖成 120s 所以 compose 场景无碍 | 直接 `docker run`（不走 compose）时冷启动前半分钟 healthcheck 连续失败，最长可能被标 `unhealthy`；属状态误报，不重启容器 |
 | P2 | B-6 | `README.md:82`；`docker-entrypoint.sh:29-30,37` | README 写"`HTTPS_ACCESS_HOST` 仍被接受（兼容），但会提示改用 `DSH_ACCESS_HOST`"。入口脚本里**没有任何 deprecation 提示**，只是静默回退；错误信息也只打印 `DSH_ACCESS_HOST` | 文档与行为不一致，B-2 的误导性被放大 |
 | P2 | B-7 | `README.md:193`；`node-proxy.mjs`（评审时修订 321 行） | 表格写 `node-proxy.mjs`"130 行，Node 内置模块，无第三方依赖"。当前实现 321 行（原型 `prototype/node-proxy.mjs` 也只有 63 行）。"无第三方依赖"本身正确 | 文档数字失真，读者无法据此评估维护成本 |
@@ -48,11 +48,11 @@
 | P2 | B-9 | `test-runtime.mjs:164-352` | 8 个代理用例覆盖了 Host/Origin 透传、Authorization/secret 剥除、安全头、Host 白名单 403、缺 Host、流式、WS 101+403、502、共享密钥、healthz+SIGTERM、4 MB body。**缺口**：SSE `/plugins/events` 不缓冲、300 MiB 上限、SIGTERM 时有活跃 WS、Host 带端口/大写/尾点归一化、healthz 后端宕机返回 502、空闲 keep-alive 复用后首请求、错误响应也带安全头、WS 路径上的共享密钥校验 | 当前测试不足以证明 README §8/§2 承诺的 SSE、≥300 MiB 上传、优雅退出等行为；发布前无法用构建期测试兜底这些回归 |
 | P2 | B-10 | `test-runtime.mjs:62-69,129-134,229,255`；`workflow:13,31-35` | 时序/端口类不稳定因素：流式用例固定 `setTimeout(400)` + `<300ms` 墙钟断言；`freePort()` 先关后用的 TOCTOU；`startProxy` 最多等 5s；而工作流默认在 **linux/amd64 + linux/arm64（QEMU 模拟）** 两种架构上执行同一套构建期测试 | 发布构建在慢/模拟环境下可能偶发失败（尤其 300ms 断言）；本地 3/3 通过（4.6–4.7s），**本次未复现**，但这是发布流水线的现实风险 |
 | P2 | B-11 | `test-runtime.mjs:27-51`；`Dockerfile:62`；`README.md:214` | 本地完整 `node --test` 的 2 个 PDF 用例失败，因为本机 DSH 未执行镜像构建期的 `patch-dsh-authenticated-settings.mjs` polyfill；镜像内预期通过但**本环境无法构建镜像验证**。README 却已宣称"镜像内改动已通过构建期测试" | README 的"已验证"声明在本环境不可复核；若 PDF patch 回归，构建会失败（好事），但评审无法提前发现 |
-| P2 | B-12 | `runtime/.github/workflows/...:46,61`；`docker-compose.yml:22` | 仓库根**没有 `.dockerignore`**（`runtime/.dockerignore` 不存在；只有 `comfyui/.dockerignore`）。workflow 的 build context 是 `.`，compose 的 context 是 `./runtime`（克隆根） | 构建上下文包含 `.git` 与仓库内其他镜像源码（当前稀疏 `.git` 仅 420K，完整 clone 更大）；构建变慢、缓存易失效；未来若有人放宽 COPY 还有误打包风险。属既有问题，但本次改动让 context 依赖更明显 |
-| P2 | B-13 | `deployment/.gitignore:12`；`docker-compose.yml:18,22` | `.gitignore` 把 `runtime/`（"克隆的上游镜像仓库"）整个忽略，而 compose 的 build context 恰好是 `./runtime`；`deployment/` 目录本身当前**不是** git 仓库（未验证其发布方式） | 若把 deployment 目录作为独立仓库发布，fresh clone 没有 `runtime/`，`docker compose build` 会因 context 不存在而失败；需要 submodule/发布说明/或改为引用已发布镜像 |
+| P2 | B-12 | `runtime/.github/workflows/...:46,61`；`compose.yml:22` | 仓库根**没有 `.dockerignore`**（`runtime/.dockerignore` 不存在；只有 `comfyui/.dockerignore`）。workflow 的 build context 是 `.`，compose 的 context 是 `./runtime`（克隆根） | 构建上下文包含 `.git` 与仓库内其他镜像源码（当前稀疏 `.git` 仅 420K，完整 clone 更大）；构建变慢、缓存易失效；未来若有人放宽 COPY 还有误打包风险。属既有问题，但本次改动让 context 依赖更明显 |
+| P2 | B-13 | `deployment/.gitignore:12`；`compose.yml:18,22` | `.gitignore` 把 `runtime/`（"克隆的上游镜像仓库"）整个忽略，而 compose 的 build context 恰好是 `./runtime`；`deployment/` 目录本身当前**不是** git 仓库（未验证其发布方式） | 若把 deployment 目录作为独立仓库发布，fresh clone 没有 `runtime/`，`docker compose build` 会因 context 不存在而失败；需要 submodule/发布说明/或改为引用已发布镜像 |
 | P2 | B-14 | `Dockerfile:72-73`；`docker-entrypoint.sh:66` | readiness/healthcheck 的 curl 没有 `--noproxy '*'`。本机 curl 8.14.1 实测：大写 `HTTP_PROXY` 不生效，但**小写 `http_proxy` / `ALL_PROXY` 会生效**；DSH 自身也识别小写代理变量（见 `notes/env-audit.md` 的代理条目） | 当前 compose 只转发大写 `HTTP_PROXY/HTTPS_PROXY/NO_PROXY`，按文档配置不受影响；但用户/后续维护者若补小写变量（DSH 支持），127.0.0.1 探测会被代理劫持 → 容器永远起不来或 healthcheck 恒 unhealthy。属加固项 |
 | P2 | B-15 | `README.md:172`；`node-proxy.mjs:120`（评审时修订） | README 把"偶发 502（空闲后首次请求）"归因为"外部反代 keepalive 与容器 `keepAliveTimeout(65s)` 不匹配"，未给证据；代理 upstream agent 设了 `timeout:0`，而 DSH 后端是 Node 默认 `keepAliveTimeout=5s`，这一组合下空闲复用旧连接的行为**没有任何测试覆盖** | 该排障建议可能误导；如果 502 真实来自容器内 proxy→DSH 的 keep-alive 复用，用户按 README 调外部反代不会解决 |
-| P2 | B-16 | `.env.example:21`；`docker-compose.yml:20`；`README.md:118` | `.env.example` 的示例 `DSH_IMAGE=registry.example.com/deepseek-harness:0.2.1-rc.5-plain` 这种 `-plain` tag **没有任何流水线会产出**（见 B-1）；compose 默认 `deepseek-harness:plain` 又与文档示例不一致 | 用户按示例去拉镜像会 404；与 B-1/B-4 的修复必须联动 |
+| P2 | B-16 | `.env.example:21`；`compose.yml:20`；`README.md:118` | `.env.example` 的示例 `DSH_IMAGE=registry.example.com/deepseek-harness:0.2.1-rc.5-plain` 这种 `-plain` tag **没有任何流水线会产出**（见 B-1）；compose 默认 `deepseek-harness:plain` 又与文档示例不一致 | 用户按示例去拉镜像会 404；与 B-1/B-4 的修复必须联动 |
 | P2 | B-17 | `test-runtime.mjs:113-123` | `startProxy` 用 `...process.env` 继承环境但只覆盖了 `PROXY_ALLOWED_HOSTS/PROXY_ACCESS_LOG` 等，**没有覆盖 `PROXY_SHARED_SECRET`** | 开发机/CI 若恰好导出 `PROXY_SHARED_SECRET`，除共享密钥用例外全部测试会因 403 误失败；测试环境不封闭 |
 | P2 | B-18 | `Dockerfile:20-26` | 最终阶段没有 `ARG DSH_VERSION`/`org.opencontainers.image.version`、`revision` 标签；镜像元数据只有一个 description | 镜像内容里的 dsh 版本无法从 `docker inspect` 追溯（旧问题，但本次同时改了版本默认值，建议一并修） |
 
@@ -80,7 +80,7 @@
 |---|---|---|
 | 多阶段构建是否还成立 | ✅ 静态成立。builder 安装 dsh + 运行 patch；final 从 builder COPY node_modules | `Dockerfile:1,10,12-16,41` |
 | Caddy stage / 二进制 / 用户 / 目录是否有残留 | ✅ 无。`FROM caddy`、`COPY --from=caddy`、`groupadd caddy`、`/data/caddy` 全部删除；其余脚本无 `caddy` 引用 | `Dockerfile` 全文；`docker-entrypoint.sh` 全文；`test-runtime.mjs` 仅注释提到 Caddy |
-| COPY 路径与 build context 是否一致 | ✅ 一致。Dockerfile 用 `deepseek-harness/...` 前缀 → context 必须是 runtime 仓库根；workflow `context: .`、compose `context: ./runtime`，二者都满足 | `Dockerfile:12,52-55`；workflow:46,61；`docker-compose.yml:22` |
+| COPY 路径与 build context 是否一致 | ✅ 一致。Dockerfile 用 `deepseek-harness/...` 前缀 → context 必须是 runtime 仓库根；workflow `context: .`、compose `context: ./runtime`，二者都满足 | `Dockerfile:12,52-55`；workflow:46,61；`compose.yml:22` |
 | 目标文件权限 | ✅ `chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh /usr/local/bin/dsh-node-proxy`；COPY 源文件权限（工作区当前 0600）被 chmod 覆盖 | `Dockerfile:57-58` |
 | `dsh-node-proxy` 是否可执行、shebang 是否正确 | ✅ `#!/usr/bin/env node`，0755；本机用 0755 副本**直接执行** `--self-test` 退出 0。注意：工作区文件是 0600，直接 `./node-proxy.mjs` 会 permission denied；`/tmp` 在本机是 noexec（首次实测 126 是环境原因，不是脚本问题），镜像 `/usr/local/bin` 不受影响 | `node-proxy.mjs:1`；本地实测见附录 A |
 | 无扩展名脚本的 ESM 解析 | ✅ 在 node 24.22.2 上 `node ./node-proxy.mjs --self-test` 与直接执行均退出 0（Node 22.7+ 模块语法探测）；镜像 node:24 满足。**风险**：若将来把基础镜像降到 <22.7 会立刻失败；建议显式 `.mjs` 或加 `package.json {"type":"module"}` | `node-proxy.mjs:45`（`export`）；附录 A |
@@ -89,12 +89,12 @@
 | HEALTHCHECK 的 curl 是否存在 | ✅ final 阶段 `apt-get install ... curl` | `Dockerfile:33` |
 | HEALTHCHECK 由谁执行 | ✅ 镜像无 `USER` 指令，healthcheck 以 root 执行；`/healthz` 不依赖容器 env | `Dockerfile`（无 USER）；`node-proxy.mjs:160`（healthz 分支在 Host/secret 校验之前） |
 | HEALTHCHECK 探测路径是否可用 | ✅ 代理启动后 `/healthz` 会再探测后端 `GET /`；入口脚本先等 3080 就绪再起代理。**注意 start-period 偏低**（B-5） | `Dockerfile:72-73`；`docker-entrypoint.sh:64-89` |
-| 端口 | ✅ `EXPOSE 8080`、代理默认 `PROXY_LISTEN_PORT=8080`、entrypoint 显式传 8080、compose 映射 `:8080` 一致 | `Dockerfile:70`；`docker-entrypoint.sh:82-87`；`docker-compose.yml:52` |
+| 端口 | ✅ `EXPOSE 8080`、代理默认 `PROXY_LISTEN_PORT=8080`、entrypoint 显式传 8080、compose 映射 `:8080` 一致 | `Dockerfile:70`；`docker-entrypoint.sh:82-87`；`compose.yml:52` |
 | 代理以 node(1000) 运行是否可行 | ✅ 端口 8080>1024；`/usr/local/bin` 只读可执行；代理不写文件系统（仅 stdout/stderr）。入口用 `gosu node env ... node /usr/local/bin/dsh-node-proxy` | `docker-entrypoint.sh:82-89`；`Dockerfile:52-58` |
 | 构建期测试能否在镜像内跑 | ✅ 结构上可以：测试文件被 COPY 到 `/tmp`，测试 spawn `process.execPath` + `/usr/local/bin/dsh-node-proxy`（不依赖 shebang/可执行位），绑定 127.0.0.1 临时端口，读取已安装 DSH 包（默认路径 `/usr/local/lib/node_modules/@deepseek-ai/dsh`）。本机用**无扩展名 0755 副本**跑 8 个代理用例 3/3 全过。**未验证**：镜像内 2 个 PDF 用例 | `Dockerfile:55,62`；`test-runtime.mjs:13,58,111-145`；附录 A |
 | `node --test` 是否在镜像内可用 | ✅ node 24 自带 test runner | `Dockerfile:1,62` |
 | 构建参数顺序 / 层 | ✅ 无明显错误；`dsh --help`、entrypoint/proxy self-test、测试 在同一 RUN，任一失败即构建失败 | `Dockerfile:43-63` |
-| 版本默认值是否一致 | ✅ Dockerfile `ARG DSH_VERSION=0.2.1-rc.5`、compose 默认、`.env.example`、workflow 默认一致（旧版 rc.2/rc.5 错位已修正） | `Dockerfile:3`；`docker-compose.yml:25`；`.env.example:18`；workflow:9 |
+| 版本默认值是否一致 | ✅ Dockerfile `ARG DSH_VERSION=0.2.1-rc.5`、compose 默认、`.env.example`、workflow 默认一致（旧版 rc.2/rc.5 错位已修正） | `Dockerfile:3`；`compose.yml:25`；`.env.example:18`；workflow:9 |
 | `.dockerignore` | ⚠️ 缺失（B-12） | 仓库根无 `.dockerignore` |
 | 镜像元数据 | ⚠️ 无 version/revision label（B-18） | `Dockerfile:20-26` |
 
@@ -206,11 +206,11 @@
 ## 7. 修复清单（按顺序；本次不实施）
 
 1. **[P0] 改发布出口**：新建 plain 专用 workflow/镜像名或 `-plain` tag 方案；明文流水线**不覆盖** `:latest`；保留现有 HTTPS 镜像 tag。同步更新 `runtime/README{,_zh}.md` 的 tag 说明、`.env.example:21`、`README.md:118`。
-2. **[P1] compose 的 access host 兼容**：把 `docker-compose.yml:34` 改成
+2. **[P1] compose 的 access host 兼容**：把 `compose.yml:34` 改成
    `DSH_ACCESS_HOST: ${DSH_ACCESS_HOST:-${HTTPS_ACCESS_HOST:-}}`，并在 entrypoint 里对"仅设置 HTTPS_ACCESS_HOST"打印一条 deprecation 提示；或者明确删除"旧名兼容"文档承诺（二选一，不要两者都保留）。
-3. **[P1] 显式转发安全/日志变量**：在 `docker-compose.yml` 的 `environment:` 中取消注释
+3. **[P1] 显式转发安全/日志变量**：在 `compose.yml` 的 `environment:` 中取消注释
    `PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET:-}`、`PROXY_ACCESS_LOG: ${PROXY_ACCESS_LOG:-1}`（空 secret = 关闭，语义不变）；在 `README.md` §3.3 补一句"compose 只转发这里列出的变量，`.env` 里设置后还需在 compose 取消同名注释"。
-4. **[P1] 处理 image+build**：三选一——(a) 删除 `image:`，让 compose 生成默认名；(b) 删除 `build:`，只允许 `DSH_IMAGE` 拉取（另提供 `docker-compose.build.yml` override）；(c) 保留两者但加 `pull_policy: build`（要求 Compose 版本支持），并加 `--build` 说明。无论哪种，tag 要包含 `DSH_VERSION` 或 `-plain` 后缀，避免不同版本互相覆盖。
+4. **[P1] 处理 image+build**：三选一——(a) 删除 `image:`，让 compose 生成默认名；(b) 删除 `build:`，只允许 `DSH_IMAGE` 拉取（另提供 `compose.build.yml` override）；(c) 保留两者但加 `pull_policy: build`（要求 Compose 版本支持），并加 `--build` 说明。无论哪种，tag 要包含 `DSH_VERSION` 或 `-plain` 后缀，避免不同版本互相覆盖。
 5. **[P2] 文档对齐**：
    - `README.md:82` 删除"会提示改用 DSH_ACCESS_HOST"或给 entrypoint 加提示；
    - `README.md:193` 把"130 行"改成实际行数；
@@ -270,7 +270,7 @@ DSH_PROXY_BIN=/workspace/.../.work/review-build/dsh-node-proxy \
 
 # 5) compose / workflow YAML 解析（本机用 DSH 自带的 js-yaml）
 node -e 'const req=require("module").createRequire("/usr/local/lib/node_modules/@deepseek-ai/dsh/package.json"); ...'
-# → docker-compose.yml OK；workflow HEAD 版本 OK
+# → compose.yml OK；workflow HEAD 版本 OK
 
 # 6) curl 代理环境变量行为（支撑 B-14）
 #    大写 HTTP_PROXY 不生效（200），小写 http_proxy / ALL_PROXY 生效（连接失败）→ curl 8.14.1 实测
