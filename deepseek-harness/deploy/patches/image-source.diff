@@ -14,10 +14,10 @@ index 0000000..9372887
 +deepseek-harness/deploy
 diff --git a/deepseek-harness/Caddyfile b/deepseek-harness/Caddyfile
 deleted file mode 100644
-index fe507d1..0000000
+index a69ca44..0000000
 --- a/deepseek-harness/Caddyfile
 +++ /dev/null
-@@ -1,45 +0,0 @@
+@@ -1,47 +0,0 @@
 -{
 -	admin off
 -	auto_https disable_redirects
@@ -54,17 +54,19 @@ index fe507d1..0000000
 -			header_up Host 127.0.0.1:3080
 -			header_up -Origin
 -			header_up -Authorization
+-			header_up X-1Panel-Dsh-Token {env.ONEPANEL_DSH_PROXY_TOKEN}
 -		}
 -	}
 -
 -	route {
 -		reverse_proxy 127.0.0.1:3080 {
 -			header_up -Authorization
+-			header_up X-1Panel-Dsh-Token {env.ONEPANEL_DSH_PROXY_TOKEN}
 -		}
 -	}
 -}
 diff --git a/deepseek-harness/Dockerfile b/deepseek-harness/Dockerfile
-index 4984e0a..6f7dc56 100644
+index 8fad239..abd1609 100644
 --- a/deepseek-harness/Dockerfile
 +++ b/deepseek-harness/Dockerfile
 @@ -1,8 +1,17 @@
@@ -73,30 +75,31 @@ index 4984e0a..6f7dc56 100644
 +# drift apart (for example installing Browser Use for an older DSH than the
 +# image actually runs). Each stage re-declares the ARG without a value and
 +# inherits this one; `--build-arg DSH_VERSION=...` still overrides all of them.
-+ARG DSH_VERSION=0.2.2-rc.1
++ARG DSH_VERSION=0.3.0-rc.3
 +# The community plugin market is not a DSH dependency and its peer range tracks
 +# the DSH minor line; bump it together with DSH_VERSION (see SYNC-UPSTREAM.md §5).
-+ARG DSH_MARKET_VERSION=1.73.9
++ARG DSH_MARKET_VERSION=1.88.4
  
  FROM node:24-bookworm-slim AS dsh-builder
  
--ARG DSH_VERSION=0.2.2-rc.1
+-ARG DSH_VERSION=0.3.0-rc.3
 +# Stages re-declare the ARG without a value so they inherit the global default
 +# above; only the first `ARG DSH_VERSION=` in this file carries a value.
 +ARG DSH_VERSION
  
  RUN apt-get update && \
      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-@@ -12,70 +21,242 @@ RUN apt-get update && \
+@@ -12,71 +21,243 @@ RUN apt-get update && \
      npm install --global "@deepseek-ai/dsh@${DSH_VERSION}"
  
  COPY deepseek-harness/patch-dsh-authenticated-settings.mjs /tmp/patch-dsh-authenticated-settings.mjs
 +COPY deepseek-harness/patch-dsh-manifest-sse.mjs /tmp/patch-dsh-manifest-sse.mjs
  
+ # Avoid esbuild crashes under CPU emulation during cross-platform builds.
  RUN npm install --prefix /tmp/dsh-browser-compat --no-audit --no-fund \
        core-js@3.51.0 esbuild@0.28.2 && \
--    node /tmp/patch-dsh-authenticated-settings.mjs
-+    node /tmp/patch-dsh-authenticated-settings.mjs && \
+-    GODEBUG=asyncpreemptoff=1 node /tmp/patch-dsh-authenticated-settings.mjs
++    GODEBUG=asyncpreemptoff=1 node /tmp/patch-dsh-authenticated-settings.mjs && \
 +    node /tmp/patch-dsh-manifest-sse.mjs
 +
 +# Official Browser Use plus its Playwright MCP provider, at exactly the DSH
@@ -189,7 +192,7 @@ index 4984e0a..6f7dc56 100644
 +ARG DSH_MARKET_VERSION
 +ARG NOVNC_VERSION=1.6.0
  
- LABEL org.opencontainers.image.source="https://github.com/1Panel-dev/runtime" \
+ LABEL org.opencontainers.image.source="https://github.com/1Panel-dev/containers" \
        org.opencontainers.image.url="https://github.com/deepseek-ai/deepseek-harness" \
        org.opencontainers.image.title="1Panel DeepSeek Harness" \
 -      org.opencontainers.image.description="DeepSeek Harness image maintained by 1Panel with HTTPS access and persistent runtime data" \
@@ -525,7 +528,7 @@ index 0000000..e4f498d
 +cleanup
 +exit 0
 diff --git a/deepseek-harness/docker-entrypoint.sh b/deepseek-harness/docker-entrypoint.sh
-index c7a263e..770d022 100644
+index addcb7b..b48c66b 100644
 --- a/deepseek-harness/docker-entrypoint.sh
 +++ b/deepseek-harness/docker-entrypoint.sh
 @@ -5,18 +5,93 @@ is_access_host() {
@@ -622,7 +625,7 @@ index c7a263e..770d022 100644
    exit 0
  fi
  
-@@ -24,33 +99,55 @@ printf '\033[1;32m%s\033[0m\n' 'This image is maintained by 1Panel.'
+@@ -24,34 +99,60 @@ printf '\033[1;32m%s\033[0m\n' 'This image is maintained by 1Panel.'
  printf '\033[1;33m%s\033[0m\n' 'For support or issue discussion, please visit:'
  printf '\033[1;36m%s\033[0m\n' 'https://github.com/1Panel-dev/1Panel/discussions'
  
@@ -637,26 +640,31 @@ index c7a263e..770d022 100644
  
  if ! is_access_host "$access_host"; then
 -  printf 'HTTPS_ACCESS_HOST must be an IPv4 address or hostname without a scheme, path, or port.\n' >&2
--  exit 1
--fi
--
--if [[ ! "$auth_username" =~ ^[A-Za-z0-9._-]+$ ]]; then
--  printf 'DSH_AUTH_USERNAME must contain only letters, numbers, dot, underscore, or hyphen.\n' >&2
 +  printf 'DSH_ACCESS_HOST is required: an IPv4 address or hostname without a scheme, path, or port (wildcard/broadcast addresses are rejected).\n' >&2
    exit 1
  fi
  
--if (( ${#auth_password} < 12 )); then
--  printf 'DSH_AUTH_PASSWORD must contain at least 12 characters.\n' >&2
+-if [[ ! "$auth_username" =~ ^[A-Za-z0-9._-]+$ ]]; then
+-  printf 'DSH_AUTH_USERNAME must contain only letters, numbers, dot, underscore, or hyphen.\n' >&2
 -  exit 1
 +if [[ "$access_host" == 127.* ]]; then
 +  printf 'Warning: DSH_ACCESS_HOST is a loopback address; the backend also trusts loopback Hosts, so the proxy Host allowlist adds nothing. Use the browser-facing host name.\n' >&2
  fi
  
--password_hash="$(caddy hash-password --algorithm argon2id --plaintext "$auth_password")"
--unset HTTPS_ACCESS_HOST DSH_AUTH_USERNAME DSH_AUTH_PASSWORD auth_password
+-if (( ${#auth_password} < 12 )); then
+-  printf 'DSH_AUTH_PASSWORD must contain at least 12 characters.\n' >&2
+-  exit 1
+-fi
 +unset DSH_ACCESS_HOST
  
+-password_hash="$(caddy hash-password --algorithm argon2id --plaintext "$auth_password")"
++# Shared secret between the plain-HTTP proxy and the DSH backend. DSH 0.3+
++# authenticates every API/page request through an auth provider; the proxy adds
++# this header, so the loopback backend rejects callers that did not come through
++# the proxy.
+ proxy_token="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+-unset HTTPS_ACCESS_HOST DSH_AUTH_USERNAME DSH_AUTH_PASSWORD auth_password
+-
 -install -d -m 0700 -o node -g node /data/dsh /data/dsh/home
  install -d -m 0750 -o node -g node /workspace
 -install -d -m 0700 -o caddy -g caddy /data/caddy /data/caddy/config
@@ -694,7 +702,7 @@ index c7a263e..770d022 100644
  cleanup() {
    if (( ${#pids[@]} )); then
      kill -TERM "${pids[@]}" 2>/dev/null || true
-@@ -61,20 +158,43 @@ trap cleanup EXIT
+@@ -62,21 +163,44 @@ trap cleanup EXIT
  trap 'exit 143' TERM
  trap 'exit 130' INT
  
@@ -719,6 +727,7 @@ index c7a263e..770d022 100644
 +  HOME="$home_root" \
    DSH_TELEMETRY_DISABLED=1 \
    ONEPANEL_DSH_AUTH_PROXY=1 \
+   ONEPANEL_DSH_PROXY_TOKEN="$proxy_token" \
    node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
 -    web --no-open --host 127.0.0.1 --port 3080 \
 -      --trusted-host 127.0.0.1:3080 "$access_host" &
@@ -743,7 +752,7 @@ index c7a263e..770d022 100644
      ready=true
      break
    fi
-@@ -82,6 +202,11 @@ for _ in {1..60}; do
+@@ -84,6 +208,11 @@ for _ in {1..60}; do
      wait "$dsh_pid"
      exit $?
    fi
@@ -755,7 +764,7 @@ index c7a263e..770d022 100644
    sleep 1
  done
  
-@@ -90,19 +215,27 @@ if [[ "$ready" != true ]]; then
+@@ -92,20 +221,28 @@ if [[ "$ready" != true ]]; then
    exit 1
  fi
  
@@ -765,14 +774,15 @@ index c7a263e..770d022 100644
 -  CADDY_ACCESS_HOST="$access_host" \
 -  DSH_AUTH_USERNAME="$auth_username" \
 -  DSH_AUTH_PASSWORD_HASH="$password_hash" \
--  caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
--caddy_pid=$!
--pids+=("$caddy_pid")
 +gosu node env \
 +  HOME="$home_root" \
 +  PROXY_LISTEN_HOST=0.0.0.0 \
 +  PROXY_LISTEN_PORT=8080 \
 +  PROXY_ALLOWED_HOSTS="$access_host" \
+   ONEPANEL_DSH_PROXY_TOKEN="$proxy_token" \
+-  caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
+-caddy_pid=$!
+-pids+=("$caddy_pid")
 +  node /usr/local/bin/dsh-node-proxy &
 +proxy_pid=$!
 +pids+=("$proxy_pid")
@@ -820,10 +830,10 @@ index 41b3b50..a808817 100644
  exec node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"
 diff --git a/deepseek-harness/node-proxy.mjs b/deepseek-harness/node-proxy.mjs
 new file mode 100644
-index 0000000..f431a46
+index 0000000..99e0940
 --- /dev/null
 +++ b/deepseek-harness/node-proxy.mjs
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,502 @@
 +#!/usr/bin/env node
 +// Plain-HTTP forwarding proxy for DeepSeek Harness.
 +//
@@ -859,6 +869,7 @@ index 0000000..f431a46
 +const STRIPPED_REQUEST_HEADERS = new Set([
 +  'authorization',
 +  'proxy-authorization',
++  'x-1panel-dsh-token',
 +  'x-dsh-proxy-secret',
 +  'forwarded',
 +  'x-forwarded-for',
@@ -906,6 +917,10 @@ index 0000000..f431a46
 +const backendHost = process.env.PROXY_BACKEND_HOST ?? '127.0.0.1'
 +const backendPort = envInt('PROXY_BACKEND_PORT', 3080)
 +const sharedSecret = process.env.PROXY_SHARED_SECRET ?? ''
++// DSH 0.3+ authenticates every request through a registered provider. The
++// entrypoint hands the proxy and backend one random token; the proxy presents
++// it upstream so a client can never forge it (the header is stripped above).
++const backendToken = process.env.ONEPANEL_DSH_PROXY_TOKEN ?? ''
 +const accessLog = process.env.PROXY_ACCESS_LOG !== '0'
 +const upstreamHeaderTimeoutMs = 120_000
 +
@@ -965,6 +980,7 @@ index 0000000..f431a46
 +    if (drop.has(lower) || STRIPPED_REQUEST_HEADERS.has(lower)) continue
 +    headers[name] = value
 +  }
++  if (backendToken !== '') headers['x-1panel-dsh-token'] = backendToken
 +  return headers
 +}
 +
@@ -1229,6 +1245,7 @@ index 0000000..f431a46
 +    if (drop.has(name.toLowerCase())) continue
 +    lines.push(`${name}: ${request.rawHeaders[index + 1]}`)
 +  }
++  if (backendToken !== '') lines.push(`X-1Panel-Dsh-Token: ${backendToken}`)
 +  const upstream = net.connect(backendPort, backendHost, () => {
 +    upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
 +    if (head?.length) upstream.write(head)
@@ -1320,35 +1337,38 @@ index 0000000..f431a46
 +  )
 +})
 diff --git a/deepseek-harness/patch-dsh-authenticated-settings.mjs b/deepseek-harness/patch-dsh-authenticated-settings.mjs
-index 518f879..2ec6115 100644
+index ef16f29..2a3f6d0 100644
 --- a/deepseek-harness/patch-dsh-authenticated-settings.mjs
 +++ b/deepseek-harness/patch-dsh-authenticated-settings.mjs
-@@ -23,7 +23,8 @@ function replaceOnce(source, original, replacement, label) {
+@@ -22,6 +22,10 @@ function replaceOnce(source, original, replacement, label) {
+   return source.replace(original, () => replacement)
  }
  
- // DSH 0.2.1 persists settings through remote.settings for authenticated clients.
--// Only adapt browser authentication for the loopback backend protected by Caddy.
-+// Only adapt browser authentication for the loopback backend protected by the
-+// container's plain-HTTP forwarding proxy.
++// DSH 0.2.x verifies one browser cookie; DSH 0.3 delegates pages, RPC and
++// WebSocket upgrades to registered authentication providers. In both cases the
++// container's plain-HTTP proxy is the authentication boundary, so the backend
++// trusts the proxy (header token in 0.3; the loopback proxy in 0.2).
  const connectionPath = join(
    await packageRoot('@deepseek-ai/dsh-client-connection'),
    'lib/index.js',
 diff --git a/deepseek-harness/patch-dsh-manifest-sse.mjs b/deepseek-harness/patch-dsh-manifest-sse.mjs
 new file mode 100644
-index 0000000..4209443
+index 0000000..0cda8b2
 --- /dev/null
 +++ b/deepseek-harness/patch-dsh-manifest-sse.mjs
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,73 @@
 +import { readFile, writeFile } from 'node:fs/promises'
 +import { createRequire } from 'node:module'
 +import { dirname, join, resolve } from 'node:path'
 +
-+// Build-time patches for the two Web surfaces that need behaviour the upstream
++// Build-time patches for the Web surfaces that need behaviour the upstream
 +// prebuilt packages do not provide:
 +//   1. the manifest link must request credentials, or a browser behind an
 +//      authenticated reverse proxy fetches it without its session cookie;
-+//   2. the HMR SSE channel must send a heartbeat, or a reverse proxy with an
-+//      idle read timeout cuts the otherwise-silent stream.
++//   2. DSH 0.2.x's HMR SSE channel must send a heartbeat, or a reverse proxy
++//      with an idle read timeout cuts the otherwise-silent stream. DSH 0.3
++//      moved plugin events to a WebSocket stream with its own ping/pong, so
++//      that branch is skipped only when the new transport is present.
 +// Both replacements are exact-string matches so a DSH upgrade fails the image
 +// build instead of silently shipping an unpatched frontend.
 +const dshRoot = resolve(process.argv[2] ?? '/usr/local/lib/node_modules/@deepseek-ai/dsh')
@@ -1381,27 +1401,35 @@ index 0000000..4209443
 +if (!indexHtml.includes(indexReplacement)) throw new Error('web manifest link patch verification failed')
 +await writeFile(indexPath, indexHtml, 'utf8')
 +
-+// 2. Keep the HMR SSE stream alive across reverse proxies. The channel sends
-+// no data between graph changes, so a 60-120 s idle read timeout (nginx default,
-+// Cloudflare, LBs) closes it. A comment frame every 15 s is valid SSE and is
-+// ignored by the browser parser.
++// 2. Keep the DSH 0.2.x HMR SSE stream alive across reverse proxies. The
++// channel sends no data between graph changes, so a 60-120 s idle read timeout
++// (nginx default, Cloudflare, LBs) closes it. A comment frame every 15 s is
++// valid SSE and is ignored by the browser parser. DSH 0.3 removed this SSE
++// server in favour of a WebSocket mux whose own ping/pong keeps the stream
++// alive; detect that transport and skip the obsolete patch.
 +const hmrRoot = await packageRoot('@deepseek-ai/dsh-client-hmr')
 +const hmrPath = join(hmrRoot, 'lib/index.js')
++const hmrSource = await readFile(hmrPath, 'utf8')
 +const closeHandler = '\t\tres.on("close", () => {\n\t\t\tconnections.delete(res);\n\t\t});'
-+const heartbeat = [
-+  '\t\tconst heartbeat = setInterval(() => {',
-+  '\t\t\tif (res.destroyed || res.writableEnded) return;',
-+  '\t\t\ttry { res.write(": ping\\n\\n"); } catch {}',
-+  '\t\t}, 15e3);',
-+  '\t\theartbeat.unref();',
-+  '\t\tres.on("close", () => {',
-+  '\t\t\tclearInterval(heartbeat);',
-+  '\t\t\tconnections.delete(res);',
-+  '\t\t});',
-+].join('\n')
-+let hmrSource = replaceOnce(await readFile(hmrPath, 'utf8'), closeHandler, heartbeat, 'HMR SSE close handler')
-+if (!hmrSource.includes('res.write(": ping\\n\\n")')) throw new Error('HMR SSE heartbeat patch verification failed')
-+await writeFile(hmrPath, hmrSource, 'utf8')
++const closeHandlerCount = hmrSource.split(closeHandler).length - 1
++if (closeHandlerCount > 0) {
++  const heartbeat = [
++    '\t\tconst heartbeat = setInterval(() => {',
++    '\t\t\tif (res.destroyed || res.writableEnded) return;',
++    '\t\t\ttry { res.write(": ping\\n\\n"); } catch {}',
++    '\t\t}, 15e3);',
++    '\t\theartbeat.unref();',
++    '\t\tres.on("close", () => {',
++    '\t\t\tclearInterval(heartbeat);',
++    '\t\t\tconnections.delete(res);',
++    '\t\t});',
++  ].join('\n')
++  const patched = replaceOnce(hmrSource, closeHandler, heartbeat, 'HMR SSE close handler')
++  if (!patched.includes('res.write(": ping\\n\\n")')) throw new Error('HMR SSE heartbeat patch verification failed')
++  await writeFile(hmrPath, patched, 'utf8')
++} else if (!(hmrSource.includes('TypertRemoteService') && hmrSource.includes('pluginEvents'))) {
++  throw new Error('unexpected HMR transport source shape: neither the 0.2 SSE handler nor the 0.3 WebSocket stream plugin was found')
++}
 diff --git a/deepseek-harness/plugins/dsh-browser-desktop/LICENSE b/deepseek-harness/plugins/dsh-browser-desktop/LICENSE
 new file mode 100644
 index 0000000..15c03cd
@@ -2355,13 +2383,13 @@ index 0000000..72888c3
 +}
 diff --git a/deepseek-harness/plugins/dsh-browser-desktop/package.json b/deepseek-harness/plugins/dsh-browser-desktop/package.json
 new file mode 100644
-index 0000000..d8d31d2
+index 0000000..8335770
 --- /dev/null
 +++ b/deepseek-harness/plugins/dsh-browser-desktop/package.json
 @@ -0,0 +1,62 @@
 +{
 +  "name": "@1panel/dsh-browser-desktop",
-+  "version": "0.1.6-1panel.2",
++  "version": "0.1.6-1panel.3",
 +  "description": "Same-origin Chromium desktop and human-takeover panel for DeepSeek Harness, adapted for the 1Panel plain-HTTP image.",
 +  "license": "MIT",
 +  "type": "module",
@@ -2415,9 +2443,9 @@ index 0000000..d8d31d2
 +    "@deepseek-ai/schemastery": "^3.18.1"
 +  },
 +  "peerDependencies": {
-+    "@deepseek-ai/dsh-client-modules": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2",
-+    "@deepseek-ai/dsh-client-ui-layout": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2",
-+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2",
++    "@deepseek-ai/dsh-client-modules": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2 || ^0.3.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-layout": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2 || ^0.3.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-sidebar": "^0.1.2-alpha.3 || ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-alpha.2 || ^0.3.0-alpha.1",
 +    "react": "^18.2.0"
 +  }
 +}
@@ -4054,7 +4082,7 @@ index 0000000..6757801
 +  assert.equal(typeof module.apply, 'function')
 +})
 diff --git a/deepseek-harness/test-runtime.mjs b/deepseek-harness/test-runtime.mjs
-index 143af1d..63024aa 100644
+index 64950f6..379571f 100644
 --- a/deepseek-harness/test-runtime.mjs
 +++ b/deepseek-harness/test-runtime.mjs
 @@ -1,11 +1,10 @@
@@ -4072,7 +4100,7 @@ index 143af1d..63024aa 100644
  import { join } from 'node:path'
  import test from 'node:test'
  import vm from 'node:vm'
-@@ -51,80 +50,515 @@ test('embedded PDF worker initializes its own Iterator helpers', async t => {
+@@ -51,95 +50,555 @@ test('embedded PDF worker initializes its own Iterator helpers', async t => {
    assert.equal(result.ok, true)
  })
  
@@ -4126,6 +4154,7 @@ index 143af1d..63024aa 100644
 -  const port = reserve.address().port
 -  await new Promise(resolve => reserve.close(resolve))
 -  const password = 'dsh-test-password'
+-  const proxyToken = 'dsh-test-token'
 -  const hash = spawnSync(caddy, ['hash-password', '--algorithm', 'argon2id', '--plaintext', password], { encoding: 'utf8' })
 -  assert.equal(hash.status, 0, hash.error?.message ?? hash.stderr)
 -  const config = (await readFile(process.env.DSH_CADDYFILE ?? '/etc/caddy/Caddyfile', 'utf8'))
@@ -4133,22 +4162,6 @@ index 143af1d..63024aa 100644
 -  const configPath = join(directory, 'Caddyfile')
 -  await writeFile(configPath, config)
 -  const processCaddy = spawn(caddy, ['run', '--config', configPath, '--adapter', 'caddyfile'], {
--    env: { ...process.env, CADDY_ACCESS_HOST: '127.0.0.1', DSH_AUTH_USERNAME: 'test', DSH_AUTH_PASSWORD_HASH: hash.stdout.trim(), XDG_DATA_HOME: directory, XDG_CONFIG_HOME: directory },
--    stdio: ['ignore', 'ignore', 'pipe'],
--  })
--  let logs = ''
--  processCaddy.stderr.on('data', chunk => { logs += chunk })
--  const exited = once(processCaddy, 'exit')
--  t.after(async () => { processCaddy.kill('SIGTERM'); await exited })
--  const origin = `https://127.0.0.1:${port}`
--  const request = (pathname, headers = {}, authenticated = true) => new Promise((resolve, reject) => {
--    const req = https.request(`${origin}${pathname}`, {
--      method: 'POST', rejectUnauthorized: false, servername: '',
--      headers: { 'Content-Type': 'application/json', Origin: origin, ...(authenticated ? { Authorization: `Basic ${Buffer.from(`test:${password}`).toString('base64')}` } : {}), ...headers },
--    }, response => {
--      let body = ''
--      response.on('data', chunk => { body += chunk })
--      response.on('end', () => resolve({ status: response.statusCode, body }))
 +  server.on('upgrade', (request, socket) => {
 +    upgraded.add(socket)
 +    socket.on('close', () => upgraded.delete(socket))
@@ -4179,7 +4192,10 @@ index 143af1d..63024aa 100644
 +/** Start the proxy against a backend port and wait until it listens. */
 +async function startProxy(backendPort, env = {}) {
 +  const child = spawn(process.execPath, [proxyBin], {
-+    env: {
+     env: {
+-      ...process.env, CADDY_ACCESS_HOST: '127.0.0.1', DSH_AUTH_USERNAME: 'test',
+-      DSH_AUTH_PASSWORD_HASH: hash.stdout.trim(), ONEPANEL_DSH_PROXY_TOKEN: proxyToken,
+-      XDG_DATA_HOME: directory, XDG_CONFIG_HOME: directory,
 +      ...process.env,
 +      PROXY_LISTEN_HOST: '127.0.0.1',
 +      // Port 0 lets the kernel pick: no reserve/release race between tests.
@@ -4215,7 +4231,21 @@ index 143af1d..63024aa 100644
 +      const exited = once(child, 'exit')
 +      child.kill('SIGTERM')
 +      await exited
-+    },
+     },
+-    stdio: ['ignore', 'ignore', 'pipe'],
+-  })
+-  let logs = ''
+-  processCaddy.stderr.on('data', chunk => { logs += chunk })
+-  const exited = once(processCaddy, 'exit')
+-  t.after(async () => { processCaddy.kill('SIGTERM'); await exited })
+-  const origin = `https://127.0.0.1:${port}`
+-  const request = (pathname, headers = {}, authenticated = true) => new Promise((resolve, reject) => {
+-    const req = https.request(`${origin}${pathname}`, {
+-      method: 'POST', rejectUnauthorized: false, servername: '',
+-      headers: {
+-        'Content-Type': 'application/json', Origin: origin, 'X-1Panel-Dsh-Token': 'untrusted',
+-        ...(authenticated ? { Authorization: `Basic ${Buffer.from(`test:${password}`).toString('base64')}` } : {}),
+-        ...headers,
 +  }
 +}
 +
@@ -4228,7 +4258,11 @@ index 143af1d..63024aa 100644
 +        let received = ''
 +        response.on('data', (chunk) => { received += chunk })
 +        response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: received }))
-+      },
+       },
+-    }, response => {
+-      let body = ''
+-      response.on('data', chunk => { body += chunk })
+-      response.on('end', () => resolve({ status: response.statusCode, body }))
 +    )
 +    req.setTimeout(10000, () => req.destroy(new Error('proxy request timed out')))
 +    req.on('error', reject)
@@ -4270,6 +4304,47 @@ index 143af1d..63024aa 100644
 +  assert.equal(JSON.parse(seen.body).method, 'settings/describe')
 +})
 +
++test('proxy presents the backend token and strips any client-supplied one', { timeout: 30000 }, async (t) => {
++  const backend = await startBackend((_request, response) => {
++    response.writeHead(200, { 'content-type': 'application/json' })
++    response.end('{}')
++  })
++  const proxy = await startProxy(backend.port, { ONEPANEL_DSH_PROXY_TOKEN: 'backend-token' })
++  t.after(async () => { await proxy.stop(); await backend.close() })
++
++  const response = await request(proxy.port, {
++    path: '/api/settings/describe',
++    headers: { 'X-1Panel-Dsh-Token': 'forged' },
++  })
++  assert.equal(response.status, 200)
++  assert.equal(backend.requests.at(-1).headers['x-1panel-dsh-token'], 'backend-token')
++
++  await new Promise((resolve) => {
++    const socket = net.connect(proxy.port, '127.0.0.1', () => {
++      socket.write(
++        'GET /api/remote.mux HTTP/1.1\r\n' +
++        `Host: ${ALLOWED_HOST}\r\n` +
++        'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
++        'X-1Panel-Dsh-Token: forged\r\n' +
++        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
++      )
++    })
++    let received = ''
++    socket.on('data', (chunk) => {
++      received += chunk
++      if (received.includes('\r\n\r\n')) {
++        socket.destroy()
++        resolve()
++      }
+     })
+-    req.setTimeout(3000, () => req.destroy(new Error('proxy request timed out')))
++    socket.on('error', resolve)
++    setTimeout(() => { socket.destroy(); resolve() }, 3000)
++  })
++  const upgrade = backend.requests.findLast((entry) => entry.upgrade === true)
++  assert.equal(upgrade?.headers['x-1panel-dsh-token'], 'backend-token')
++})
++
 +test('proxy rejects an unknown Host before the request reaches the backend', { timeout: 30000 }, async (t) => {
 +  const backend = await startBackend((_request, response) => {
 +    response.writeHead(200)
@@ -4287,8 +4362,7 @@ index 143af1d..63024aa 100644
 +  const raw = await new Promise((resolve) => {
 +    const socket = net.connect(proxy.port, '127.0.0.1', () => {
 +      socket.write('GET / HTTP/1.0\r\n\r\n')
-     })
--    req.setTimeout(3000, () => req.destroy(new Error('proxy request timed out')))
++    })
 +    let received = ''
 +    socket.on('data', (chunk) => { received += chunk })
 +    socket.on('close', () => resolve(received))
@@ -4325,14 +4399,18 @@ index 143af1d..63024aa 100644
 +    req.setTimeout(10000, () => req.destroy(new Error('stream timed out')))
      req.on('error', reject)
 -    req.end(JSON.stringify({ value: 'test' }))
-+    req.end()
-   })
+-  })
+-  let root
 -  for (let attempt = 0; ; attempt++) {
--    try { await request('/'); break } catch (error) {
+-    try { root = await request('/'); break } catch (error) {
 -      if (attempt === 100 || processCaddy.exitCode !== null) throw new Error(logs, { cause: error })
 -      await new Promise(resolve => setTimeout(resolve, 100))
 -    }
 -  }
+-  assert.equal(root.status, 200)
+-  const { headers } = JSON.parse(root.body)
+-  assert.equal(headers['x-1panel-dsh-token'], proxyToken)
+-  assert.equal(headers.authorization, undefined)
 -  for (const endpoint of ['settings/describe', 'settings/update', 'settings/replace', 'settings/mutate', 'credentials/describe', 'credentials/set', 'credentials/unset', 'llm/discoverModels']) {
 -    const response = await request(`/api/${endpoint}`)
 -    assert.equal(response.status, 200, endpoint)
@@ -4341,7 +4419,10 @@ index 143af1d..63024aa 100644
 -    assert.equal(data.headers.host, `127.0.0.1:${backendPort}`)
 -    assert.equal(data.headers.origin, undefined)
 -    assert.equal(data.headers.authorization, undefined)
+-    assert.equal(data.headers['x-1panel-dsh-token'], proxyToken)
 -    assert.equal(data.body.value, 'test')
++    req.end()
++  })
 +
 +  assert.equal(body, 'first\nsecond\n')
 +  // A buffering proxy would hold "first" until the backend ended 800 ms later.
