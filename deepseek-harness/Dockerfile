@@ -174,7 +174,10 @@ COPY --from=dsh-market /opt/dshmarket /usr/local/lib/node_modules/@deepseek-ai/d
 RUN node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
       --help >/dev/null && \
     install -d -m 0700 -o node -g node /data/dsh /data/dsh/home && \
-    install -d -m 0750 -o node -g node /workspace
+    install -d -m 0750 -o node -g node /workspace && \
+    usermod -d /data/dsh/home node && \
+    rm -rf /home/node && \
+    ln -s /data/dsh/home /home/node
 
 RUN npm install --global "pnpm@${PNPM_VERSION}" && \
     npm cache clean --force && \

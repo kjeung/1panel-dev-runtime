@@ -104,6 +104,17 @@ if [[ "${1:-}" == "--self-test" ]]; then
     exit 1
   fi
   rm -rf "$layout_fixture"
+  # passwd home must match $HOME so tools that call getpwuid() (ssh, scp,
+  # ssh-keygen) write to the persistent volume instead of the container layer.
+  passwd_home="$(getent passwd node | cut -d: -f6)"
+  if [[ "$passwd_home" != "$home_root" ]]; then
+    printf 'self-test: passwd home for node is %s, expected %s\n' "$passwd_home" "$home_root" >&2
+    exit 1
+  fi
+  if [[ "$(readlink -f /home/node)" != "$home_root" ]]; then
+    printf 'self-test: /home/node does not resolve to %s\n' "$home_root" >&2
+    exit 1
+  fi
   exit 0
 fi
 
