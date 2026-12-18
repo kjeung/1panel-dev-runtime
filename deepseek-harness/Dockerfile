@@ -192,7 +192,9 @@ COPY deepseek-harness/chromium-docker /usr/local/bin/chromium-docker
 COPY deepseek-harness/desktop-supervisor.sh /usr/local/bin/dsh-desktop-supervisor
 COPY deepseek-harness/web-desktop.cordis.patch.yml /opt/deepseek-harness/web-desktop.cordis.patch.yml
 COPY deepseek-harness/web-market.cordis.patch.yml /opt/deepseek-harness/web-market.cordis.patch.yml
+COPY deepseek-harness/web-ctrl-enter-send.cordis.patch.yml /opt/deepseek-harness/web-ctrl-enter-send.cordis.patch.yml
 COPY deepseek-harness/plugins/dsh-browser-desktop /opt/deepseek-harness/plugins/dsh-browser-desktop
+COPY deepseek-harness/plugins/dsh-ctrl-enter-send /opt/deepseek-harness/plugins/dsh-ctrl-enter-send
 COPY deepseek-harness/test-runtime.mjs /tmp/test-dsh-runtime.mjs
 COPY deepseek-harness/test-desktop.mjs /tmp/test-dsh-desktop.mjs
 COPY deepseek-harness/test-market.mjs /tmp/test-dsh-market.mjs
@@ -215,6 +217,7 @@ RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh \
     chromium-docker --version && \
     command -v Xvfb openbox x11vnc xdpyinfo >/dev/null && \
     node -e "Promise.all([import('/opt/deepseek-harness/plugins/dsh-browser-desktop/index.js'), import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-browser-use/lib/index.js'), import('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-experimental-browser-use-playwright-mcp/lib/index.js')]).then(([plugin]) => { if (typeof plugin.apply !== 'function' || typeof plugin.viewerPath !== 'function') process.exit(1) })" && \
+    node -e "import('/opt/deepseek-harness/plugins/dsh-ctrl-enter-send/index.js').then((plugin) => { if (typeof plugin.apply !== 'function') process.exit(1) })" && \
     node --test /tmp/test-dsh-runtime.mjs && \
     node --test /tmp/test-dsh-desktop.mjs && \
     node --test /tmp/test-dsh-market.mjs && \
@@ -224,7 +227,8 @@ RUN chmod 0755 /usr/local/bin/dsh /usr/local/bin/docker-entrypoint.sh \
     HOME=/tmp/dsh-config-check-home \
       node --expose-internals /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js \
         web --patch /opt/deepseek-harness/web-desktop.cordis.patch.yml \
-            --patch /opt/deepseek-harness/web-market.cordis.patch.yml --dump-config >/dev/null && \
+            --patch /opt/deepseek-harness/web-market.cordis.patch.yml \
+            --patch /opt/deepseek-harness/web-ctrl-enter-send.cordis.patch.yml --dump-config >/dev/null && \
     test -d /tmp/dsh-config-check-home/.dsh/profiles && \
     rm -rf /tmp/dsh-config-check-home && \
     rm /tmp/test-dsh-runtime.mjs /tmp/test-dsh-desktop.mjs /tmp/test-dsh-market.mjs

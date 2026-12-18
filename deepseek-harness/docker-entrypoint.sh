@@ -51,6 +51,18 @@ if [[ "${1:-}" == "--self-test" ]]; then
   ! is_access_host 203.0.113.999
   ! is_access_host 0.0.0.0
   ! is_access_host 255.255.255.255
+  # The vendored composer plugin is image content loaded by an absolute-path
+  # overlay. Assert both halves exist here, so dropping either the COPY of the
+  # plugin or of its overlay fails at build time instead of shipping an image
+  # whose composer keeps plain Enter sending.
+  ctrl_plugin_dir=/opt/deepseek-harness/plugins/dsh-ctrl-enter-send
+  ctrl_overlay=/opt/deepseek-harness/web-ctrl-enter-send.cordis.patch.yml
+  for required in "$ctrl_plugin_dir/index.js" "$ctrl_plugin_dir/package.json" "$ctrl_overlay"; do
+    if [[ ! -f "$required" ]]; then
+      printf 'self-test: the Ctrl+Enter plugin overlay is incomplete (%s)\n' "$required" >&2
+      exit 1
+    fi
+  done
   # The data volume must belong to node: both a fresh layout and root-owned
   # trees left by an older image have to come out node-owned.
   if [[ "$(id -u)" == 0 ]]; then
@@ -135,7 +147,9 @@ repair_ownership "$home_root/.local/share/pnpm"
 dsh_root=/usr/local/lib/node_modules/@deepseek-ai/dsh
 desktop_patch=/opt/deepseek-harness/web-desktop.cordis.patch.yml
 market_patch=/opt/deepseek-harness/web-market.cordis.patch.yml
+ctrl_patch=/opt/deepseek-harness/web-ctrl-enter-send.cordis.patch.yml
 market_source="$dsh_root/node_modules/dshmarket"
+ctrl_source=/opt/deepseek-harness/plugins/dsh-ctrl-enter-send
 profile_manifest="$dsh_home/profiles/web/package.json"
 desktop_enabled="${DSH_DESKTOP_ENABLED:-1}"
 
@@ -149,6 +163,17 @@ if [[ -f "$profile_manifest" ]] && node -e '
   process.exit(Object.hasOwn(manifest.dependencies ?? {}, "dshmarket") ? 0 : 1);
 ' "$profile_manifest"; then
   market_declared=1
+fi
+
+# The vendored composer plugin follows the same rule under its real package
+# name: a profile copy owns the row, otherwise the image overlay supplies it.
+ctrl_declared=0
+if [[ -f "$profile_manifest" ]] && node -e '
+  const fs = require("node:fs");
+  const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  process.exit(Object.hasOwn(manifest.dependencies ?? {}, "@1panel/dsh-ctrl-enter-send") ? 0 : 1);
+' "$profile_manifest"; then
+  ctrl_declared=1
 fi
 
 pids=()
@@ -172,6 +197,9 @@ if [[ -f "$desktop_patch" ]]; then
 fi
 if [[ -f "$market_patch" ]] && [[ -e "$market_source" ]] && (( ! market_declared )); then
   dsh_args+=(--patch "$market_patch")
+fi
+if [[ -f "$ctrl_patch" ]] && [[ -e "$ctrl_source" ]] && (( ! ctrl_declared )); then
+  dsh_args+=(--patch "$ctrl_patch")
 fi
 dsh_args+=(--no-open --host 127.0.0.1 --port 3080
   --trusted-host 127.0.0.1:3080 "$access_host")
